@@ -1,0 +1,39 @@
+---
+description: 知伴 PC（KnowMate）项目核心约束 — 阶段切片、安全基线、Schema/IPC 同步、原生模块与验证
+alwaysApply: true
+---
+
+# KnowMate 核心规则
+
+## 开工前
+
+1. 先读 `docs/ROADMAP.md` 的**当前阶段**与**当前切片**，只做该切片。
+2. 只加载本切片相关的 PRD 章节（按 FR/TC ID）及对应技术文档，禁止为省事整份改写 PRD。
+3. 冲突时停止询问用户；优先级：PRD → TECH_STACK → ARCHITECTURE / DATABASE / IPC_API / AI_DESIGN → 代码。
+
+## 技术栈与安全（不得擅自改弱）
+
+- 栈：Electron + electron-vite + TypeScript + React + Ant Design + SQLite FTS5 + OpenAI 兼容 HTTP。
+- BrowserWindow：**`contextIsolation: true`**，**`nodeIntegration: false`**；sandbox 默认 true，若关闭须按 ARCHITECTURE/TECH_STACK 记录原因。
+- Renderer **禁止**绕过 Preload 使用 Node / `fs` / `better-sqlite3` / `shell`。
+- 外链仅经 Main 校验后的 **http/https**（见 IPC_API）。
+- 更换栈、引入向量库/OCR/非 Windows 目标：先改 TECH_STACK 并征得同意。
+
+## Schema / IPC / 原生模块
+
+- **禁止**未经确认修改 DB Schema 或 IPC 契约。
+- 改 Schema / IPC：**先更新** `docs/DATABASE.md` 或 `docs/IPC_API.md`，再改代码（同一任务内完成 Main + Preload + Renderer）。
+- 使用 `better-sqlite3` 必须遵守 `docs/TECH_STACK.md`：按 **Electron ABI** 重建；禁止仅用针对系统 Node 的 `pnpm rebuild` 当作已修复；Main 侧保持 native external，Renderer 不得引用。
+- FTS 中文方案未决策前，**禁止**把示意 `unicode61` 当作最终实现。
+
+## 禁止的产品行为
+
+- 整本 PDF 送模型；无可靠片段伪造出处/页码；未抓取正文却标「已核验的网络内容」。
+- UI 暴露系统提示或完整 API Key；一次任务做完整个 V1.0。
+- 编造未在仓库出现的依赖、路径或「已实现」能力；把计划中的功能写成已完成。
+
+## 验证与文档同步
+
+- 声称完成切片前：对照 `docs/TESTING.md` 与相关 `TC-*`；无代码/未跑测试时不得假装通过。
+- 行为、Schema、IPC、依赖、安全配置变更后，检查并更新相关文档。
+- 不确定处标 TODO，禁止臆造版本号与未落地路径。

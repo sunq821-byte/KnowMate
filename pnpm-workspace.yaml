@@ -1,0 +1,10 @@
+# KnowMate：单包工程；pnpm 12+ 构建白名单与 hoist 写在此文件
+shamefullyHoist: true
+
+allowBuilds:
+  electron: true
+  electron-winstaller: true
+  esbuild: true
+  '@parcel/watcher': true
+  # 切片 2 安装 better-sqlite3 时需允许其构建脚本
+  better-sqlite3: true
