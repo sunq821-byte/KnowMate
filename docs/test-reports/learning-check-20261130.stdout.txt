@@ -1,0 +1,30 @@
+# pnpm check:learning
+[KnowMate] 门禁使用临时 userData: D:\TEMP\km-stage1-gate-Kxmw6k\userData
+PASS TC-MAIN-model-required code=E_MODEL_NOT_CONFIGURED msgs 0->0
+PASS TC-MAIN-08-empty-library result=failed code=E_SCOPE_UNAVAILABLE cites=0
+[learning.context] conversation=5784d4ac-a908-46d8-82b4-57b791574c05 hits=1 topK=6 contextChars≈33 expanded=true no_full_pdf=true
+[learning.chat] non-stream fallback http://127.0.0.1:52278/learn-ok/chat/completions chars=103
+PASS TC-MAIN-02-answered result=answered cites=1 file=高中物理必修一.pdf
+[learning.context] conversation=5784d4ac-a908-46d8-82b4-57b791574c05 hits=0 topK=6 contextChars≈0 expanded=false no_full_pdf=true
+PASS TC-EX-10-insufficient result=insufficient cites=0 code=E_RETRIEVAL_EMPTY
+[learning.context] conversation=5784d4ac-a908-46d8-82b4-57b791574c05 hits=1 topK=6 contextChars≈33 expanded=true no_full_pdf=true
+PASS STOP-stopped result=stopped cites=0
+[learning.context] conversation=5784d4ac-a908-46d8-82b4-57b791574c05 hits=1 topK=6 contextChars≈33 expanded=true no_full_pdf=true
+[learning.chat] request failed: network net::ERR_CONNECTION_REFUSED http://127.0.0.1:60623/learn-ok/chat/completions
+PASS TC-EX-08-network result=failed code=E_NETWORK
+PASS ORPHAN-repair repaired=1 result=failed code=E_REPLY_INTERRUPTED
+PASS LIST-messages count=8
+┌─────────┬────────────────────────────┬────────┬──────────────────────────────────────────────────────┐
+│ (index) │ id                         │ result │ note                                                 │
+├─────────┼────────────────────────────┼────────┼──────────────────────────────────────────────────────┤
+│ 0       │ 'TC-MAIN-model-required'   │ 'PASS' │ 'code=E_MODEL_NOT_CONFIGURED msgs 0->0'              │
+│ 1       │ 'TC-MAIN-08-empty-library' │ 'PASS' │ 'result=failed code=E_SCOPE_UNAVAILABLE cites=0'     │
+│ 2       │ 'TC-MAIN-02-answered'      │ 'PASS' │ 'result=answered cites=1 file=高中物理必修一.pdf'    │
+│ 3       │ 'TC-EX-10-insufficient'    │ 'PASS' │ 'result=insufficient cites=0 code=E_RETRIEVAL_EMPTY' │
+│ 4       │ 'STOP-stopped'             │ 'PASS' │ 'result=stopped cites=0'                             │
+│ 5       │ 'TC-EX-08-network'         │ 'PASS' │ 'result=failed code=E_NETWORK'                       │
+│ 6       │ 'ORPHAN-repair'            │ 'PASS' │ 'repaired=1 result=failed code=E_REPLY_INTERRUPTED'  │
+│ 7       │ 'LIST-messages'            │ 'PASS' │ 'count=8'                                            │
+└─────────┴────────────────────────────┴────────┴──────────────────────────────────────────────────────┘
+直接解答自检结论: ALL PASS
+[gate] 临时目录被 Chromium 占用，已安排进程退出后删除: D:\TEMP\km-stage1-gate-Kxmw6k

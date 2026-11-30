@@ -1,0 +1,14 @@
+PASS library 命中牛顿 → c1
+PASS library 不命中未发布 c4
+PASS library 不命中旧代 c5
+PASS 二字/关键词 第二定律 → c1
+PASS documents=docA 不命中生物句
+PASS documents=docB 命中光合
+PASS chapters=ch1 不命中能量守恒 c2
+PASS chapters 扩大后命中邻章 c2
+PASS library 不自动扩大（仍全库规则）
+PASS remove 后牛顿不可召回
+PASS remove 后光合仍在
+PASS 集合一致
+
+自检全部通过

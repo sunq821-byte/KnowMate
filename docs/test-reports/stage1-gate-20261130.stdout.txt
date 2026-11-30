@@ -1,0 +1,70 @@
+$ pnpm run build && electron . --stage1-gate
+$ pnpm run typecheck && electron-vite build
+$ pnpm run typecheck:node && pnpm run typecheck:web
+$ tsc --noEmit -p tsconfig.node.json --composite false
+$ tsc --noEmit -p tsconfig.web.json --composite false
+vite v8.3.8 building ssr environment for production...
+transforming...
+✓ 21 modules transformed.
+rendering chunks...
+out/main/index.js  91.81 kB
+
+✓ built in 42ms
+vite v8.3.8 building ssr environment for production...
+transforming...
+✓ 2 modules transformed.
+rendering chunks...
+out/preload/index.js  2.41 kB
+
+✓ built in 19ms
+vite v8.3.8 building client environment for production...
+transforming...
+✓ 2996 modules transformed.
+rendering chunks...
+out/renderer/index.html                     0.55 kB
+out/renderer/assets/logo-BnKzSej7.png      93.10 kB
+out/renderer/assets/index-C8kzLJkm.css     18.50 kB
+out/renderer/assets/index-B8boHMJd.js   2,270.10 kB
+
+✓ built in 1.17s
+
+[KnowMate] 门禁使用临时 userData: D:\TEMP\km-stage1-gate-Cfmhx3\userData
+[gate] 生成夹具目录 D:\TEMP\km-stage1-gate-Cfmhx3\gen
+PASS TC-EX-01-empty code=E_FILE_EMPTY documents 0->0
+PASS TC-EX-01-corrupt code=E_FILE_CORRUPT documents 0->0
+PASS TC-EX-01-encrypt code=E_PDF_ENCRYPTED documents 0->0 pdf-lib.isEncrypted=true
+PASS TC-EX-01-not-pdf code=E_FILE_TYPE documents 0->0
+PASS TC-EX-01-too-large code=E_FILE_TOO_LARGE documents 0->0
+PASS TC-EX-01-too-many-pages code=E_FILE_TOO_MANY_PAGES documents 0->0
+PASS TC-MAIN-01 outline=3 status=ready chapters=3 allToc=true inLibrary=true workspaceTables=0 audience=student(setDefaultAudience 等价代替) 中文检索牛顿=1
+PASS FR-IDX-002-expand 本章命中=1(expanded=false) 扩大命中=1 expanded=true sameDoc=true note=检索范围已扩大到同一教材内的相邻或父章节：第一章 运动学、第三章 能量
+PASS TC-EX-07 choice=true open_existing: tasks 1->1 docs 1->1; import_as_new: tasks->2 docs->2 status=ready
+PASS TC-EX-02 status=ready chapters=full warning=未能识别目录，已生成全文节点
+PASS TC-EX-03 status=no_text chunks=0 task=no_text
+PASS TC-EX-04 status=partial error=E_PARSE_PARTIAL failedPages=[2] 失败页chunks=0 失败页词命中=0 成功页命中=1
+PASS TC-EX-05 cancel 时状态=parsing 终态=cancelled task=cancelled chunks=0 fts=0 检索命中=0
+PASS TC-EX-06 阶段A 强制结束(killed=true); 阶段B 重启前=parsing 重启后 doc=interrupted task=interrupted error=E_PARSE_INTERRUPTED chunks=0 fts=0 检索命中=0
+PASS TC-DATA-02 旧状态=ready gen=1; reparse task=failed(E_PARSE_FAILED) 文档状态=ready gen=1; 旧索引命中 before=1 after=1
+┌─────────┬───────────────────────────┬────────┬─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ (index) │ id                        │ result │ note                                                                                                                                            │
+├─────────┼───────────────────────────┼────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ 0       │ 'TC-EX-01-empty'          │ 'PASS' │ 'code=E_FILE_EMPTY documents 0->0'                                                                                                              │
+│ 1       │ 'TC-EX-01-corrupt'        │ 'PASS' │ 'code=E_FILE_CORRUPT documents 0->0'                                                                                                            │
+│ 2       │ 'TC-EX-01-encrypt'        │ 'PASS' │ 'code=E_PDF_ENCRYPTED documents 0->0 pdf-lib.isEncrypted=true'                                                                                  │
+│ 3       │ 'TC-EX-01-not-pdf'        │ 'PASS' │ 'code=E_FILE_TYPE documents 0->0'                                                                                                               │
+│ 4       │ 'TC-EX-01-too-large'      │ 'PASS' │ 'code=E_FILE_TOO_LARGE documents 0->0'                                                                                                          │
+│ 5       │ 'TC-EX-01-too-many-pages' │ 'PASS' │ 'code=E_FILE_TOO_MANY_PAGES documents 0->0'                                                                                                     │
+│ 6       │ 'TC-MAIN-01'              │ 'PASS' │ 'outline=3 status=ready chapters=3 allToc=true inLibrary=true workspaceTables=0 audience=student(setDefaultAudience 等价代替) 中文检索牛顿=1'   │
+│ 7       │ 'FR-IDX-002-expand'       │ 'PASS' │ '本章命中=1(expanded=false) 扩大命中=1 expanded=true sameDoc=true note=检索范围已扩大到同一教材内的相邻或父章节：第一章 运动学、第三章 能量'    │
+│ 8       │ 'TC-EX-07'                │ 'PASS' │ 'choice=true open_existing: tasks 1->1 docs 1->1; import_as_new: tasks->2 docs->2 status=ready'                                                 │
+│ 9       │ 'TC-EX-02'                │ 'PASS' │ 'status=ready chapters=full warning=未能识别目录，已生成全文节点'                                                                               │
+│ 10      │ 'TC-EX-03'                │ 'PASS' │ 'status=no_text chunks=0 task=no_text'                                                                                                          │
+│ 11      │ 'TC-EX-04'                │ 'PASS' │ 'status=partial error=E_PARSE_PARTIAL failedPages=[2] 失败页chunks=0 失败页词命中=0 成功页命中=1'                                               │
+│ 12      │ 'TC-EX-05'                │ 'PASS' │ 'cancel 时状态=parsing 终态=cancelled task=cancelled chunks=0 fts=0 检索命中=0'                                                                 │
+│ 13      │ 'TC-EX-06'                │ 'PASS' │ '阶段A 强制结束(killed=true); 阶段B 重启前=parsing 重启后 doc=interrupted task=interrupted error=E_PARSE_INTERRUPTED chunks=0 fts=0 检索命中=0' │
+│ 14      │ 'TC-DATA-02'              │ 'PASS' │ '旧状态=ready gen=1; reparse task=failed(E_PARSE_FAILED) 文档状态=ready gen=1; 旧索引命中 before=1 after=1'                                     │
+└─────────┴───────────────────────────┴────────┴─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+手工项（不计入自动结论，报告中单列）：
+ - TC-MAIN-01：设置页 UI 选择「在校学生」并重启后仍显示（门禁内以 setDefaultAudience 等价代替）
+自动门禁结论: ALL PASS | 允许进入阶段 2: YES（仍需手工项通过）
+[gate] 临时目录被 Chromium 占用，已安排进程退出后删除: D:\TEMP\km-stage1-gate-Cfmhx3

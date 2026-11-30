@@ -5,14 +5,14 @@
 | 项目 | 内容 |
 |------|------|
 | 文档名称 | 系统架构设计 |
-| 对应需求 | [PRD.md](./PRD.md) 1.5 |
-| 对应选型 | [TECH_STACK.md](./TECH_STACK.md) 0.3 |
-| 文档状态 | 已确认初稿（含 P0 安全基线；无代码前为设计约定） |
+| 对应需求 | [PRD.md](./PRD.md) 1.6 |
+| 对应选型 | [TECH_STACK.md](./TECH_STACK.md) |
+| 文档状态 | 已确认（含 P0 安全基线；2026-11-18 废弃工作区容器） |
 | 编写日期 | 2026-11-16 |
-| 最近更新 | 2026-11-16 |
+| 最近更新 | 2026-11-18 |
 | 范围 | 进程边界、安全基线、模块职责、数据流、任务模型。表字段见 DATABASE；通道见 IPC_API |
 
-**仓库现状：** 无业务代码。本文描述目标架构，不描述已实现行为。
+**仓库现状：** 切片 1～2 已落地：脚手架、SQLite（仅 Main）、对话壳 IPC、左栏真实接线。知识库导入/解析/FTS 尚未实现。源码分区见下方，与仓库一致。
 
 ---
 
@@ -31,7 +31,7 @@
 ```text
 ┌──────────────────────────────────────────────────────────┐
 │ Renderer（React + Ant Design）                             │
-│  页面：HOME / STUDIO / IMPORT / …（随阶段增加）            │
+│  左栏上：New Chat / Search Chat / 知识库；下：对话列表     │
 │  仅通过 window.knowmate.* 调用白名单 API                   │
 └────────────────────────────▲─────────────────────────────┘
                              │ contextBridge
@@ -81,7 +81,7 @@ src/shared/          # IPC 类型等（路径见 IPC_API TODO）
 
 ### 4.3 IPC 与外链
 
-1. 所有 invoke handler **必须做参数校验**（类型、必填、workspace 归属等），失败返回统一错误包（见 IPC_API）。
+1. 所有 invoke handler **必须做参数校验**（类型、必填、资料与章节存在、对话 scope 内的 id 已入库等），失败返回统一错误包（见 IPC_API）。不再做 workspace 归属校验。
 2. 打开外链 **仅** 经 Main：协议限 **http/https**，解析校验后方可 `shell.openExternal`。Renderer **禁止**直接调用 `shell.openExternal`。
 3. Preload 只暴露 [IPC_API.md](./IPC_API.md) 列出的 API。
 
@@ -106,7 +106,7 @@ app.whenReady()
   → 初始化 userData 路径下的 DB（migrations / schema）
   → 注册 ipcMain.handle
   → createMainWindow()（应用安全基线）
-  → （可选）恢复 last_workspace_id
+  → 恢复 last_conversation_id，直接进入学习台（无对话则新建一条全库对话）
 ```
 
 `safeStorage` 加解密仅在 ready 之后（TECH_STACK §6）。
@@ -125,8 +125,8 @@ app.whenReady()
 
 | 模块 | 进程 | 职责 | PRD |
 |------|------|------|-----|
-| WorkspaceService | Main | 工作区 CRUD、人群、last_opened | FR-WS、FR-USER |
-| DocumentService | Main | 导入校验、落盘、移除、重复哈希 | FR-DOC |
+| ConversationService | Main | 对话创建/列表/搜索/打开、scope、人群覆盖、last_conversation | 左栏 New Chat / Search Chat |
+| DocumentService | Main | 全局知识库导入校验、落盘、移除、重复哈希；带 conversationId 时入库并设范围 | FR-DOC |
 | ParsePipeline | Main | 抽文本、章节、切块、状态机、取消 | FR-PRS |
 | IndexService | Main | published + generation → FTS | FR-IDX-001 |
 | RetrievalService | Main | 范围召回、最多扩大一次 | FR-IDX-002/003 |
@@ -134,8 +134,8 @@ app.whenReady()
 | ModelClient | Main | HTTP、流式、超时、去密钥日志 | FR-SET |
 | PracticeService | Main | 出题与题面检查 | FR-QUIZ |
 | RecordService | Main | 对话/练习/需要再看 | FR-REC |
-| SettingsService | Main | 配置、safeStorage、wipe | FR-SET |
-| Studio UI | Renderer | 三栏与各页面 | 第 7、10 章 |
+| SettingsService | Main | 配置、safeStorage、wipe、全局 `default_audience`（对话覆盖不改这一默认值） | FR-SET、FR-USER |
+| Studio UI | Renderer | 三栏。启动进入学习台。左栏上部为 New Chat、Search Chat、知识库，下部为对话列表。不提供工作区切换，不使用 PG-HOME | 第 7、10 章 |
 
 通道映射见 [IPC_API.md](./IPC_API.md)。
 
@@ -146,18 +146,21 @@ app.whenReady()
 ### 7.1 导入 → 可学习
 
 ```text
-PDF 校验 → 落盘 + documents
+PDF 校验 → 落盘到 {userData}/files/{document_id}/ + documents（无 workspace）
   → parse_tasks：抽文本 / 章节 / chunks（新 index_generation）
   → 成功则事务内发布并切换 active_generation、写 FTS
   → ready | partial | …
-不可学习状态禁止教材学习请求。
+不可学习状态禁止把该资料当作教材依据。
+若导入请求带了 conversationId，成功导入的资料替换该对话 scope 为这些 document。
 ```
 
 详情见 [DATABASE.md](./DATABASE.md)（FTS 同步与 reparse）。
 
 ### 7.2 学习 / 练习
 
-与修订前一致：检索 →（资料不足 | 生成）→ 引用校验 → 落库；练习仅教材片段。见 AI_DESIGN。
+New Chat 默认 `scope_kind = library`（全库已发布片段）。`/` 或 `+` 改为指定教材、章节，或选择本地目录入库并设为这些教材。生效人群 = 对话覆盖值，否则全局 `default_audience`。
+
+其后仍是：按 scope 检索 →（资料不足 | 生成）→ 引用校验 → 落库。练习仍要选定明确教材或章节，不因全库对话而混合出题。见 AI_DESIGN。
 
 ---
 
@@ -167,7 +170,7 @@ PDF 校验 → 落盘 + documents
 |------|------|
 | 解析/索引 | Main **队列**；同 Document 同时仅一个进行中任务 |
 | 耗时 PDF | **阶段 1：在 Main 队列中同步/分步执行**，通过 IPC 推送进度。若实测严重卡顿 UI，再评估拆分（**现阶段不引入 utilityProcess**） |
-| 学习生成 | 同一次发送一个进行中回复；停止则不保留半截成功回答 |
+| 学习生成 | 同一次发送一个进行中回复；IPC 流式方案 B（`learning:progress` 终态帧落库）；停止则 assistant=`stopped`，不保留半截成功回答（IPC_API §8） |
 | 退出 | 未完成解析 → `interrupted` |
 
 ---
@@ -199,3 +202,5 @@ PDF 校验 → 落盘 + documents
 |------|------|------|
 | 0.1 | 2026-11-16 | 初稿分层与模块 |
 | 0.2 | 2026-11-16 | P0：安全基线、单窗口生命周期、耗时任务原则、三层图与 TECH_STACK 对齐 |
+| 0.3 | 2026-11-18 | 对应 PRD 1.6：WorkspaceService 改为 ConversationService + 全局知识库；启动恢复 last_conversation_id；左栏 New Chat / Search Chat / 知识库 |
+| 0.4 | 2026-11-30 | §8 学习生成对齐 IPC 流式方案 B |

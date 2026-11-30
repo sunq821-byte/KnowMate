@@ -1,0 +1,27 @@
+# node scripts/ui-check-settings.mjs 标准输出（真实 Electron 窗口 + CDP；日期 2026-11-30）
+PASS boot 
+PASS UI-unconfigured-banner banner=true sendDisabled=true
+PASS UI-open-settings 
+PASS UI-draft-kept draft=学习牛顿第二定律，这是我写了一半的问题
+PASS UI-validation 
+PASS UI-test-disabled-unconfigured tag未配置=true
+PASS UI-endpoint-scheme 
+PASS UI-save 
+PASS UI-mask-no-key-in-dom DOM 不含密钥
+PASS UI-key-input-cleared password inputs=0
+PASS UI-test-401 
+PASS UI-401-no-leak 
+PASS UI-save-without-key-change 脏提示=true 脏时测试禁用=true
+PASS UI-test-ok 
+PASS UI-configured-chat 横幅消失=true 发送仍禁用=true 草稿=true
+PASS UI-disk-scan-running 命中=无
+PASS UI-no-leak-in-process-output 
+PASS UI-restart-persist vals=["http://127.0.0.1:56002/ok","check-model","已配置",true] masked=true banner=false
+PASS UI-restart-test-ok 
+PASS UI-delete-key 
+PASS UI-delete-state 
+PASS UI-delete-chat-unconfigured 
+PASS UI-wipe-still-disabled 
+PASS UI-no-leak-in-process-output-2 
+MOCK LINES REQ echo401 method=POST path=chat/completions authOk=true model=check-model max_tokens=1 stream=false | REQ ok method=POST path=chat/completions authOk=true model=check-model max_tokens=1 stream=false | REQ ok method=POST path=chat/completions authOk=true model=check-model max_tokens=1 stream=false
+SUMMARY 24 / 24 userData= D:\TEMP\km-ui-awq0Yd

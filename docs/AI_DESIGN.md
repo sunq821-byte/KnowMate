@@ -5,10 +5,11 @@
 | 项目 | 内容 |
 |------|------|
 | 文档名称 | AI 实现设计 |
-| 对应需求 | [PRD.md](./PRD.md) 第 11 章及技能相关 FR |
+| 对应需求 | [PRD.md](./PRD.md) 1.6 第 11 章及技能相关 FR |
 | 对应选型 | OpenAI 兼容 HTTP + FTS5，[TECH_STACK.md](./TECH_STACK.md) |
-| 文档状态 | 已确认初稿（Prompt 正文可在实现中迭代，规则不可违背 PRD） |
+| 文档状态 | 已确认初稿（Prompt 正文可在实现中迭代，规则不可违背已确认的产品变更） |
 | 编写日期 | 2026-11-16 |
+| 最近更新 | 2026-11-30 |
 
 本文合并：模型接入、Prompt 组装、检索上下文、技能流程、输出校验与 AI 安全。不写用户可编辑的提示词产品。
 
@@ -19,7 +20,7 @@
 1. 教材是依据；无可靠片段不伪造出处。
 2. 检索先于生成（问产品本身怎么用除外）。
 3. 技能代替用户写长提示词；UI 不暴露系统提示。
-4. 用户当次意图优先于学习人群默认。
+4. 用户当次意图优先于学习人群。生效人群是该对话的覆盖值；对话未覆盖时用全局 `default_audience`。
 5. 来源标签严格按 PRD 11.6：教材依据 / AI 说明 / 网络来源（未核验）等。
 6. V1.0 练习只基于教材片段；不出现已核验网络内容。
 7. 不输出掌握百分比、诊断结论、效果承诺。
@@ -32,7 +33,10 @@
 |----|------|
 | 协议 | OpenAI 风格 `POST {base}/chat/completions`（路径以用户填的地址为准，不做供应商商店） |
 | 鉴权 | `Authorization: Bearer <key>`；日志与错误必须剥离 |
-| 流式 | 优先 `stream: true`；不支持则整包返回 |
+| 流式 | 对模型优先 `stream: true`（SSE）；非 SSE 则整包当一次完成。**对 Renderer 固定方案 B**（见 IPC_API §8 / ADR）。半截 delta 不落库 |
+| 上下文上限 | TopK 默认 **6**（`LEARNING_CONTEXT_TOP_K` / `RETRIEVAL_MAX_HITS`）；单片段截断 **800** 字。**待验证** |
+| Prompt | `src/main/ai/prompts/directAnswer.ts`（用户不可见） |
+| 输出 | 严格 JSON：`{"answer":string,"citation_ids":string[]}`；解析见 `src/main/ai/parseModelOutput.ts` |
 | 配置 | 全局一套：endpoint、model、key |
 | 失败 | 对齐 `E_MODEL_*` / `E_NETWORK`；保留用户输入 |
 
@@ -47,20 +51,27 @@ TODO：是否追加 `/v1` 等路径规范化策略，实现时用最小启发式
 ### 4.1 流程
 
 ```text
-确定 workspace + document + chapter（知识点作查询词）
-  → FTS 检索（强制 workspace_id，且 published）
+读取对话 scope（New Chat 默认 library = 全库已发布）
+  → 知识点作查询词
+  → FTS 检索（published = 1 且 generation = active；无 workspace_id）
+      library：不按 document 收窄
+      documents：仅这些 document_id
+      chapters：仅这些 document_id + chapter_id
   → 取 TopK 片段（建议默认 K≤6，非验收指标）
-  → 若判定不足 → 最多扩大范围 1 次（相邻/父章节，不得默默扩到全工作区所有资料）
+  → 若判定不足，且 scope 是 chapters → 最多扩大 1 次到同一教材内的相邻或父章节
+      不得扩到其他教材，不得默默变成全库
+  → documents：最多再检索 1 次，仍只在这些教材内
+  → library：不扩大资料范围；命中不足时可在全库内把关键词 AND 放宽为 OR 再检索一次（2026-11-30）
   → 仍不足 → insufficient
 ```
 
-「不足」判定：TODO（首版可用：0 条或关键词无重叠的简单规则；调优后回写，不得靠跳过检索假装有出处）。
+「不足」判定（首版）：命中数 `< RETRIEVAL_EXPAND_MIN_HITS`（当前 1）。全库 / documents 均可做一次关键词 OR 放宽；chapters 另可扩大到相邻/父章一次。调优后回写，不得靠跳过检索假装有出处。
 
 ### 4.2 送入模型的上下文
 
 必须带：
 
-- 技能名、当前步骤、学习人群、知识点、是否允许直接给答案
+- 技能名、当前步骤、生效学习人群、知识点、是否允许直接给答案
 - 学习方式及输出限制（PRD 11.3）
 - 本轮片段列表：`id / fileName / chapter / page / text`
 - 引用规则、资料不足规则
@@ -100,7 +111,7 @@ TODO：是否追加 `/v1` 等路径规范化策略，实现时用最小启发式
 
 不是第四套学习法；立即教材讲解（有片段时）或走资料不足规则。
 
-人群默认：仅当用户未指定方法时启用（PRD 4.1）；并一句话说明原因。
+人群默认：仅当用户未指定方法时启用（PRD 4.1）。取对话覆盖，否则取全局默认，并一句话说明原因。
 
 ---
 
@@ -116,7 +127,7 @@ TODO：是否追加 `/v1` 等路径规范化策略，实现时用最小启发式
 - 禁止项：掌握度、伪造引用、泄露系统提示
 
 [CONTEXT]
-- 范围：workspace/document/chapter/knowledge
+- 范围：scope（library / documents / chapters）与知识点
 - 片段数组
 
 [USER]
@@ -179,3 +190,6 @@ TODO：各技能的完整 Prompt 字符串在实现目录维护（如 `src/main/
 | 版本 | 日期 | 说明 |
 |------|------|------|
 | 0.1 | 2026-11-16 | 合并模型/检索/技能/Prompt 契约/安全；FTS MVP；Prompt 全文 TODO |
+| 0.2 | 2026-11-18 | 对应 PRD 1.6：检索改为对话 scope（默认全库）；去掉 workspace_id；人群改为全局默认加对话覆盖 |
+| 0.3 | 2026-11-30 | §3 流式：对 Renderer 固定 IPC 方案 B，指向 IPC_API / ADR |
+| 0.4 | 2026-11-30 | 直接解答落地：TopK/截断、Prompt 路径、JSON 输出、全库 OR 放宽 |
