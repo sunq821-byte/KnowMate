@@ -190,7 +190,7 @@ export interface OpenExternalInput {
   url: string
 }
 
-/** docs/IPC_API.md §7.1。wipeAll 属阶段 4，本切片不在类型与通道中 */
+/** docs/IPC_API.md §7.1 */
 export interface SettingsPublicDto {
   endpoint: string | null
   modelName: string | null
@@ -216,6 +216,8 @@ export interface SettingsApi {
   save: (input: SettingsSaveInput) => Promise<IpcResult<SettingsPublicDto>>
   test: () => Promise<IpcResult<{ okConnection: true }>>
   deleteKey: () => Promise<IpcResult<{ deleted: true }>>
+  /** 二次确认仅 UI；Main 无 confirm 入参。失败 E_DELETE_FAILED */
+  wipeAll: () => Promise<IpcResult<{ wiped: true }>>
 }
 
 /** 阶段 2：对齐 PRD 12.2 / IPC_API §8.2 */

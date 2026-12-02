@@ -9,7 +9,7 @@
 | 阶段门禁 | [ROADMAP.md](./ROADMAP.md) |
 | 文档状态 | 已确认初稿（夹具落地后回写路径；2026-11-18 补充知识库口径） |
 | 编写日期 | 2026-11-16 |
-| 最近更新 | 2026-12-02（阶段 3 整包门禁 §4.3.2） |
+| 最近更新 | 2026-12-02（阶段 4 第三刀：§16.1 签核 §4.4.3） |
 
 原则：
 
@@ -144,6 +144,48 @@ TC-MAIN-09、TC-MAIN-10、TC-MAIN-11 依赖对话与检索，随阶段 2 执行�
 
 执行：TC-SEC-01～06；补跑第 16 章未跑项；对照 PRD 16.1 完成定义。
 
+#### 4.4.1 第一刀：删除全部数据 + TC-SEC 收口（FR-SET-003）
+
+| 项 | 说明 |
+|----|------|
+| 主验收 | **TC-SEC-06** / **TC-DATA-04**：wipe 后旧 chunk 不可召回；重启（关库重开）仍空库、`hasKey=false`；`learning:ask` → `E_MODEL_NOT_CONFIGURED` |
+| 补强 | **TC-SEC-05**：学习/出题 HTTP 仅打到已配置 endpoint；旁路端口无请求；无第三方统计 URL |
+| 回归 | `pnpm check:settings`（TC-SEC-01～04）不回退；`check:stage3` / `check:stage2` / `gate:stage1` |
+| FR-SET-003 UI | 二次确认文案含知识库/资料/对话/练习/记录/密钥不可恢复；取消则数据仍在；失败不伪造成功 |
+| 自动化 | `pnpm check:wipe` → `electron . --wipe-check`（含 SEC-05/06、DATA-04；内嵌或随后跑 settings） |
+| 报告 | `docs/test-reports/stage4-wipe-sec-YYYYMMDD.md` |
+| 不做 | 置顶、打包/asarUnpack、QUIZ-09～12 |
+
+**切片记录（2026-12-02）：** `pnpm check:wipe` ALL PASS；`check:settings` 未回退。报告 [stage4-wipe-sec-20261202.md](./test-reports/stage4-wipe-sec-20261202.md)。
+
+#### 4.4.2 第二刀：Windows 打包（electron-builder + DEPLOYMENT）
+
+| 项 | 说明 |
+|----|------|
+| 主验收 | `asarUnpack` 后 Main 可加载 better-sqlite3；`build:unpack` 启动建库；包内无 fixtures/scripts/docs |
+| 门禁 | 打包进程 `--stage1-gate` 等无效（`app.isPackaged`） |
+| 文档 | [DEPLOYMENT.md](./DEPLOYMENT.md)；TECH_STACK §4.4 |
+| 回归 | 开发态 `check:wipe` / `check:stage3` / `gate:stage1` |
+| 报告 | `docs/test-reports/stage4-packaging-YYYYMMDD.md` |
+| 不做 | 置顶、真自动更新、§16.1 全文、mac/linux 实机、QUIZ-09～12 |
+
+**切片记录（2026-12-02）：** unpack + NSIS 产出；冒烟建库与门禁忽略 PASS；三门禁回归 PASS。报告 [stage4-packaging-20261202.md](./test-reports/stage4-packaging-20261202.md)。
+
+#### 4.4.3 第三刀：PRD §16.1 完成定义签核
+
+| 项 | 说明 |
+|----|------|
+| 命令 | `pnpm check:stage4`：先 `pnpm build`，再串跑既有自动门禁（`--stage1-gate` → `--settings-check` → `--stage2-gate` → `--stage3-gate` → `--wipe-check`）。**不**新建断言；任一步非 0 即失败 |
+| 脚本 | `scripts/check-stage4.mjs` |
+| 签核报告 | `docs/test-reports/stage4-v1-signoff-YYYYMMDD.md` |
+| 通过标准 | PRD §16.1 六条均有 **PASS 证据**（自动或已记录 MANUAL）；排除项标明「不进入 V1.0」 |
+| 结论句 | **V1.0（MVP）工程完成：YES/NO**；若 YES → ROADMAP 阶段 4 **完成** |
+| 排除（勿当缺陷） | 置顶、签名/SmartScreen、真自动更新、mac/linux、P1 QUIZ-09～12；OCR / 坐标高亮 / DOCX / 复习日历 / 账号付费 / 自制技能 / 网络题 / 网页核验 / 复杂改题（见 PRD §16.1 与 §6.6） |
+| MANUAL | 仅允许 §16.1 未覆盖且无法自动的 UI 抽验；须写步骤；**默认不阻塞** YES，除非触及完成定义正文 |
+| 不做 | 置顶 Schema、无证据写 PASS、把 P1 写成 V1.0 完成条件 |
+
+**切片记录（2026-12-02）：** `pnpm check:stage4` ALL PASS；§16.1 六条 PASS；**V1.0（MVP）工程完成：YES**。报告 [stage4-v1-signoff-20261202.md](./test-reports/stage4-v1-signoff-20261202.md)。
+
 ---
 
 ## 5. 结果记录模板
@@ -186,3 +228,5 @@ TC-MAIN-09、TC-MAIN-10、TC-MAIN-11 依赖对话与检索，随阶段 2 执行�
 | 0.6 | 2026-11-30 | §4.2 阶段 2 门禁：`pnpm check:stage2`；MAIN-09/10/11 与 CITE 全表；允许进入阶段 3 |
 | 0.7 | 2026-11-30 | §4.3.1 阶段 3 第一刀复述反馈验收（TC-MAIN-04、need_review、回归命令） |
 | 0.8 | 2026-12-02 | §4.3.2 阶段 3 整包门禁：`pnpm check:stage3`；允许进入阶段 4 |
+| 0.9 | 2026-12-02 | §4.4.1 阶段 4 第一刀：wipeAll / TC-SEC-05/06、TC-DATA-04；`pnpm check:wipe` |
+| 1.0 | 2026-12-02 | §4.4.2 打包刀记录；§4.4.3 §16.1 签核：`pnpm check:stage4` |

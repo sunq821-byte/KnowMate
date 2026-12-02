@@ -23,6 +23,7 @@ import { runSelfExplainCheck } from './selfExplainCheck'
 import { runSettingsCheck, runSettingsPhaseB } from './settingsCheck'
 import { runStage2Gate } from './stage2Check'
 import { runStage3Gate } from './stage3Check'
+import { runWipeCheck } from './wipeCheck'
 
 type GateResult = 'PASS' | 'FAIL' | 'BLOCKED'
 
@@ -634,6 +635,13 @@ export async function runGate(mode: GateMode): Promise<number> {
       case 'stage3-main': {
         try {
           return (await runStage3Gate(mode.userData)) ? 0 : 1
+        } finally {
+          removeGateRoot(mode.root)
+        }
+      }
+      case 'wipe-main': {
+        try {
+          return (await runWipeCheck(mode.userData)) ? 0 : 1
         } finally {
           removeGateRoot(mode.root)
         }

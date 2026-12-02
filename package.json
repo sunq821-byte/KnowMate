@@ -28,7 +28,9 @@
     "check:self-explain": "pnpm run build && electron . --self-explain-check",
     "check:quiz": "pnpm run build && electron . --quiz-check",
     "check:review": "pnpm run build && electron . --review-check",
-    "check:stage3": "pnpm run build && electron . --stage3-gate"
+    "check:stage3": "pnpm run build && electron . --stage3-gate",
+    "check:wipe": "pnpm run build && electron . --wipe-check",
+    "check:stage4": "pnpm run build && node scripts/check-stage4.mjs"
   },
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.2",

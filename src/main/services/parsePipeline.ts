@@ -57,6 +57,8 @@ interface ActiveRun {
 
 let pumping = false
 let activeRun: ActiveRun | null = null
+/** wipeAll：阻止再 kick 新任务 */
+let haltedForWipe = false
 
 function emitProgress(event: ParseProgressEvent): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -778,10 +780,11 @@ function finishCancelled(documentId: string, taskId: string, targetGeneration: n
 }
 
 async function pump(): Promise<void> {
-  if (pumping) return
+  if (pumping || haltedForWipe) return
   pumping = true
   try {
     for (;;) {
+      if (haltedForWipe) break
       const next = getDb()
         .prepare(
           `SELECT id, document_id, status, target_generation FROM parse_tasks
@@ -800,6 +803,7 @@ async function pump(): Promise<void> {
 
 /** 启动：未完成 → interrupted，然后消费新 queued（本会话导入） */
 export function startParseService(): void {
+  haltedForWipe = false
   const db = getDb()
   const ts = nowIso()
   const tx = db.transaction(() => {
@@ -843,7 +847,41 @@ export function startParseService(): void {
 }
 
 export function kickParseQueue(): void {
+  if (haltedForWipe) return
   void pump()
+}
+
+/**
+ * wipeAll 前：停止队列、请求取消当前任务，并等待短暂空闲。
+ * 不因忙碌拒绝 wipe；超时后仍允许关库。
+ */
+export async function haltParsePipelineForWipe(timeoutMs = 2000): Promise<void> {
+  haltedForWipe = true
+  if (activeRun) activeRun.cancelRequested = true
+
+  try {
+    const db = getDb()
+    const rows = db
+      .prepare(
+        `SELECT document_id FROM parse_tasks
+         WHERE status IN ('queued','parsing','indexing')`
+      )
+      .all() as Array<{ document_id: string }>
+    for (const r of rows) {
+      try {
+        cancelParse(r.document_id)
+      } catch {
+        /* 已无任务或不适用 */
+      }
+    }
+  } catch {
+    /* DB 不可用时仍继续 wipe */
+  }
+
+  const t0 = Date.now()
+  while (activeRun && Date.now() - t0 < timeoutMs) {
+    await new Promise((r) => setTimeout(r, 40))
+  }
 }
 
 export function cancelParse(documentId: string): { taskId: string; status: 'cancelled' } {

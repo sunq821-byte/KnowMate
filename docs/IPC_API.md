@@ -12,7 +12,7 @@
 | 最近更新 | 2026-12-02（阶段 3 第三刀：`learningMode:'review'` + `needReview:startReview`） |
 
 无业务 REST。Main ↔ Preload ↔ Renderer 的 IPC 即接口边界。  
-**仓库现状：** 共享类型在 `src/shared/ipc.ts`；Preload 暴露 `window.knowmate`。阶段 2～3 第二刀已接通至练习（`user_version=7`）。阶段 3 第三刀：**回顾 FR-SKILL-005**（`learningMode:'review'`，不升 version）。**未实现** `wipeAll`、置顶。Renderer 不得再实现 `workspace.*`。
+**仓库现状：** 共享类型在 `src/shared/ipc.ts`；Preload 暴露 `window.knowmate`。阶段 2～3 已接通至回顾；阶段 4 第一刀：**`settings:wipeAll`（FR-SET-003）**。**未实现**置顶。Renderer 不得再实现 `workspace.*`。
 
 **已废弃，禁止再实现：** `knowmate:workspace:*`、`knowmate:app:getLastWorkspace`、`workspace:setAudience`。知识库导入不接收 `workspaceId`。人群改由 `app.setDefaultAudience` 与 `conversation.setAudience`。
 
@@ -585,7 +585,7 @@ interface SettingsSaveInput {
 
 **ROADMAP：** 阶段 2 学习前应已可用；阶段 4 跑完 TC-SEC。允许提前编码。全局人群不依赖模型配置是否已保存。
 
-**实现状态（阶段 2 切片 1，2026-11-30）：** `get` / `save` / `test` / `deleteKey` 已实现并暴露在 `window.knowmate.settings`。`wipeAll` **未实现**（FR-SET-003 之后再做），Preload 不暴露该方法，上方 `SettingsApi` 里它是计划类型。不新增通道，类型字段不变。
+**实现状态（阶段 4 第一刀，2026-12-02）：** `get` / `save` / `test` / `deleteKey` / **`wipeAll`** 均已实现并暴露在 `window.knowmate.settings`。不新增通道；`wipeAll` 无入参（二次确认仅 UI）。
 
 | 通道 | 语义（已实现） |
 |------|------|
@@ -593,6 +593,7 @@ interface SettingsSaveInput {
 | `save` | `dataDisclosureAccepted` 必须为 `true`；`endpoint` 只允许 `http:` / `https:` 且不含用户名密码；`modelName` 不能为空；`apiKey` 不传表示不更换，首次保存必须传。先加密后写库，加密失败不写任何字段 |
 | `test` | 用已保存配置向 `{endpoint}/chat/completions` 发一次最小请求（形态见 TECH_STACK §6.5，待用真实服务验证）。不接收参数，因此必须先保存再测试；不返回密钥、请求头或响应体 |
 | `deleteKey` | 只清密文并更新 `updatedAt`；`endpoint`、`modelName`、送出说明确认、资料与对话都保留 |
+| `wipeAll` | **无入参**；Main **不**要求 confirm token。顺序：取消进行中的 learning 与解析 → `closeDatabase` → 删除 `knowmate.sqlite`（及 `-wal`/`-shm`）与 `{userData}/files/` → `openDatabase`+migrate 得到空库。删除范围含知识库、对话、练习、需要再看、记录、密钥密文、`endpoint`/`modelName`/`data_disclosure_accepted`/`model_settings_updated_at`、`last_conversation_id`。`default_audience` **重置为产品默认 `self`**（与 migrate 种子一致）。成功仅当新库可打开且 `user_version` 与当前迁移一致；返回 `{ wiped: true }`。失败返回错误，**不得**暗示已清空 |
 
 **错误码（沿用 PRD 第 13 章，未新增）：**
 
@@ -600,13 +601,16 @@ interface SettingsSaveInput {
 |------|------|
 | `E_VALIDATION` | `save` 参数不合法（未确认送出说明、空地址 / 模型名 / 密钥、非 http(s)、含用户名密码） |
 | `E_SAVE_FAILED` | `save` 时 safeStorage 不可用或加密失败，message 为「密钥未能安全保存，本次配置未保存」 |
-| `E_MODEL_NOT_CONFIGURED` | `test` 在配置不完整时（不发请求）；已存密文无法解开时 |
+| `E_MODEL_NOT_CONFIGURED` | `test` 在配置不完整时（不发请求）；已存密文无法解开时；wipe 成功后 `learning:ask` |
 | `E_NETWORK` | `test` 无法连接 / 连接被断开 |
 | `E_MODEL_UNAVAILABLE` | `test` 收到 HTTP 401 / 403（message 为认证失败）或其他非 2xx（message 含 HTTP 状态码） |
 | `E_MODEL_TIMEOUT` | `test` 15 秒内无响应 |
 | `E_OUTPUT_INVALID` | `test` 收到 2xx 但内容无法识别 |
+| `E_DELETE_FAILED` | `wipeAll` 中途失败（删文件/重开库失败等）；message 提示仍可能有残留，可再试；**不**返回 `wiped: true` |
 
 所有响应的 `message` 都不含密钥、`Authorization` 头或服务端响应体。
+
+**与损坏库（DATABASE §12）：** 应用启动若 DB 打开失败，不得假装空库可写；用户仍可走设置「删除全部本地数据」或人工删 userData。`wipeAll` 在连接已关闭/损坏时仍应尽力删库文件与 `files/`，仅当随后 `openDatabase` 成功才返回 `wiped: true`。
 
 ### 7.2 `knowmate:shell:openExternal`（安全硬性）
 
@@ -678,6 +682,7 @@ Renderer: 收到 final 后以 DB/事件载荷为准刷新；丢弃未完成的 d
 | 检索组件错误 | `failed` | `E_RETRIEVAL_FAILED` | 写 user + assistant；无成功教材依据 |
 | 网络 / 超时 / 不可用 / 输出无效 | `failed` | `E_NETWORK` / `E_MODEL_TIMEOUT` / `E_MODEL_UNAVAILABLE` / `E_OUTPUT_INVALID` | 写 user + assistant；无半截成功来源 |
 | 回复中进程退出 | 启动时补写 | `E_REPLY_INTERRUPTED` | 见 DATABASE：孤儿 user 消息补 `failed` assistant |
+| 本地落库失败（写 user/assistant） | （不进入成功流） | `E_REPLY_SAVE_FAILED` | invoke/`fromError` 返回；message 为「这次对话可能没有保存」；**不得**把半截成功写进 UI；草稿可回填重试（TC-EX-11 / FR-REC-001） |
 
 #### 应用重启
 
@@ -1178,3 +1183,5 @@ export interface PracticeAbandonInput { setId: string }
 | 1.1 | 2026-11-30 | 阶段 3 第一刀：`self_explain`、SelfExplainFeedbackDto、needReview list/remove、§8.4.3/8.4.4/8.6；MessageDto.selfExplainFeedback |
 | 1.2 | 2026-11-30 | 阶段 3 第二刀：§8.7 `practice:*` 同步生成契约；PracticeSet/Question/Attempt DTO；边界改 FR-QUIZ |
 | 1.3 | 2026-12-02 | 阶段 3 第三刀：允许 review；§8.4.0/8.4.5；needReview:startReview；LearningAskInput 增 kp/scope 字段 |
+| 1.4 | 2026-12-02 | 阶段 4 第一刀：§7.1 `wipeAll` 语义与 `E_DELETE_FAILED`；确认仅 UI；`default_audience`→`self` |
+| 1.5 | 2026-12-02 | 阶段 4 第三刀：学习落库失败 `E_REPLY_SAVE_FAILED`（TC-EX-11 / FR-REC-001）；无新通道 |

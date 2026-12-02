@@ -656,12 +656,28 @@ CREATE INDEX idx_need_review_upsert_key
 | 移除资料 | 事务内删 FTS、文档行（CASCADE 章节、chunks、解析任务、`conversation_scopes`、**`practice_sets`**）+ 删 `{userData}/files/{document_id}/`。对话若已存在则 `citations.validity → document_deleted`（阶段 2+，`user_version≥3`）。scope 被删空时保持原 `scope_kind`，不改成全库 |
 | 删除对话 | CASCADE 删 `conversation_scopes`；`user_version≥3` 时 CASCADE 删 `messages`（进而 `citations` / `web_references`）与 `skill_sessions`。`practice_sets.conversation_id` **ON DELETE SET NULL**（练习记录可留，与文档仍关联）。`need_review.conversation_id` **无 FK**，对话删除后可保留条目；不级联清空。若 id 等于 `last_conversation_id`，将该设置置空。不删除知识库 PDF |
 | 需要再看 remove | 只写 `removed_at`；不删行、不改写历史 messages / 练习作答 |
-| wipe all | 删 DB 文件或清空全表 + `files/` + 密钥 |
+| wipe all | 见下方 **§10.1**（阶段 4 第一刀定案） |
 | FTS 残留 | 删除 chunks 后必须同步删 `chunks_fts`（应用层；因无触发器） |
 
 **注意：** FTS5 虚表通常 **无 FK CASCADE**。删除路径必须显式维护 FTS。
 
 没有「删除工作区」操作。
+
+### 10.1 wipe all（FR-SET-003 / `settings:wipeAll`）
+
+**选定策略：删库文件 + 删 `files/` + 重新 open/migrate**（不做「仅清空全表」的并行路径，避免 FTS/残留不一致）。
+
+| 步骤 | 行为 |
+|------|------|
+| 1. 停任务 | 取消全部进行中的 learning 请求（abort）；取消/中止解析队列中的任务（不因忙碌拒绝 wipe） |
+| 2. 关库 | `closeDatabase()`；忽略已关闭 |
+| 3. 删文件 | 删除 `knowmate.sqlite`、`knowmate.sqlite-wal`、`knowmate.sqlite-shm`（若存在）；递归删除 `{userData}/files/` |
+| 4. 重开 | `openDatabase()` → migrate；新库含种子 `default_audience=self`、`last_conversation_id` 空；无模型配置键 |
+| 5. 成功条件 | 步骤 4 成功且可写；旧 chunk 不可召回；`hasKey=false` |
+
+**失败残留约定：** 任一步失败 → IPC `E_DELETE_FAILED`，message 说明可能仍有残留、可再次删除。UI **不得**展示「已清空」。部分删除（例如库已删但 `files/` 未删净）允许重试：重试时对「已不存在」的路径视为成功继续。
+
+**与 §12 损坏库：** 损坏导致无法 open 时，不得进入静默可写空库；引导用户 wipe 或人工删 userData。wipe 成功的唯一判据仍是「删后能 open+migrate」。
 
 ---
 
@@ -702,3 +718,4 @@ CREATE INDEX idx_need_review_upsert_key
 | 1.2 | 2026-11-30 | 阶段 3 第一刀：§9.4 `need_review`（v6）；`self_explain_feedback` JSON/写入/upsert 键；与 skill items 双写 |
 | 1.3 | 2026-11-30 | 阶段 3 第二刀：§9.2 练习三表可执行 DDL（v7）；全库选主文档规则；错题写 need_review quiz |
 | 1.4 | 2026-12-02 | 阶段 3 第三刀：§9.3.1 回顾会话约定；不升 version；最近回顾时间用 review session.updated_at |
+| 1.5 | 2026-12-02 | 阶段 4 第一刀：§10.1 wipe all 步骤与失败残留；与 §12 损坏库衔接 |

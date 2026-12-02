@@ -1,7 +1,12 @@
 import { ipcMain } from 'electron'
 import type { IpcResult, SettingsPublicDto, SettingsSaveInput } from '../../shared/ipc'
 import { testModelConnection } from '../services/modelClient'
-import { deleteModelKey, getSettingsPublic, saveSettings } from '../services/settingsService'
+import {
+  deleteModelKey,
+  getSettingsPublic,
+  saveSettings,
+  wipeAllLocalData
+} from '../services/settingsService'
 
 function ok<T>(data: T): IpcResult<T> {
   return { ok: true, data }
@@ -48,6 +53,13 @@ export const settingsHandlers = {
     } catch (err) {
       return fromError(err, 'E_DELETE_FAILED')
     }
+  },
+  async wipeAll(): Promise<IpcResult<{ wiped: true }>> {
+    try {
+      return ok(await wipeAllLocalData())
+    } catch (err) {
+      return fromError(err, 'E_DELETE_FAILED')
+    }
   }
 }
 
@@ -58,4 +70,5 @@ export function registerSettingsIpc(): void {
   )
   ipcMain.handle('knowmate:settings:test', () => settingsHandlers.test())
   ipcMain.handle('knowmate:settings:deleteKey', () => settingsHandlers.deleteKey())
+  ipcMain.handle('knowmate:settings:wipeAll', () => settingsHandlers.wipeAll())
 }

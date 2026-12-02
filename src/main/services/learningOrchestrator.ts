@@ -503,6 +503,16 @@ export function cancelLearning(requestId: string): { cancelled: true } {
   return { cancelled: true }
 }
 
+/** wipeAll 前：中止全部进行中的学习请求 */
+export function cancelAllLearningRequests(): number {
+  let n = 0
+  for (const active of activeByRequest.values()) {
+    active.controller.abort()
+    n += 1
+  }
+  return n
+}
+
 async function runPipeline(
   active: ActiveRequest,
   userContent: string,

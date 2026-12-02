@@ -27,6 +27,7 @@ Electron + electron-vite + TypeScript + React + Ant Design + SQLite（FTS5）+ �
 | [docs/AI_DESIGN.md](docs/AI_DESIGN.md) | 技能、Prompt、检索与 AI 安全 |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | 阶段任务 |
 | [docs/TESTING.md](docs/TESTING.md) | 测试执行与夹具说明 |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Windows 打包、asarUnpack 与冒烟 |
 
 AI Coding 约束见 [`.cursor/rules/`](.cursor/rules/)。
 
@@ -46,7 +47,9 @@ pnpm dev
 | `pnpm dev` | 开发模式启动 Electron 空窗 |
 | `pnpm typecheck` | TypeScript 检查（main/preload + renderer） |
 | `pnpm build` | 类型检查后构建 |
-| `pnpm build:win` | 构建 Windows 安装包（阶段 4 再验收） |
+| `pnpm rebuild:native` | 按 Electron ABI 重建 better-sqlite3 |
+| `pnpm build:unpack` | 目录冒烟产物 `dist/win-unpacked/` |
+| `pnpm build:win` | 构建 Windows NSIS 安装包（见 DEPLOYMENT） |
 
 ## 明确不做（V1.0）
 

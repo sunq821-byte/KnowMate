@@ -9,12 +9,16 @@ files:
   - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
   - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
   - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
-  - '!docs/*'
-  - '!.cursor/*'
+  - '!docs{,/**/*}'
+  - '!.cursor{,/**/*}'
+  - '!fixtures{,/**/*}'
+  - '!scripts{,/**/*}'
+  - '!agent-transcripts{,/**/*}'
 asarUnpack:
   - 'resources/**'
-  # better-sqlite3：切片 2 安装后需解开原生 .node（阶段 4 打包再验收）
-  # - '**/better-sqlite3/**'
+  # better-sqlite3 原生 .node 必须解开，禁止仅留在 asar 内
+  - '**/better-sqlite3/**'
+  - '**/*.node'
 win:
   executableName: KnowMate
 nsis:
@@ -24,9 +28,8 @@ nsis:
   createDesktopShortcut: always
 mac:
   entitlementsInherit: build/entitlements.mac.plist
+  # V1.0 不以 mac 验收；保留最小占位，不声明摄像头/麦克风
   extendInfo:
-    - NSCameraUsageDescription: Application requests access to the device's camera.
-    - NSMicrophoneUsageDescription: Application requests access to the device's microphone.
     - NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
     - NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
   notarize: false
@@ -41,9 +44,11 @@ linux:
   category: Utility
 appImage:
   artifactName: ${name}-${version}.${ext}
+# 打包阶段不再 rebuild：须事先 pnpm rebuild:native / postinstall（Electron ABI）
 npmRebuild: false
 electronDownload:
   mirror: https://npmmirror.com/mirrors/electron/
 publish:
   provider: generic
+  # 示例 URL，未启用真自动更新（见 docs/DEPLOYMENT.md）
   url: https://example.com/auto-updates

@@ -6,7 +6,7 @@ import {
   TeamOutlined,
   ApiOutlined
 } from '@ant-design/icons'
-import { Alert, Button, Radio, Typography } from 'antd'
+import { Alert, Button, Modal, Radio, Typography, message } from 'antd'
 import { useMemo, useState } from 'react'
 import { AUDIENCE_OPTIONS, audienceLabel, type Audience } from '../mock/demoData'
 import { usePrototype } from '../state/PrototypeStore'
@@ -78,7 +78,7 @@ export function SettingsPage(): React.JSX.Element {
           />
         )}
         {section === 'privacy' && <PrivacySection />}
-        {section === 'data' && <DataSection />}
+        {section === 'data' && <DataSection onWiped={() => setSettingsOpen(false)} />}
       </main>
     </div>
   )
@@ -134,17 +134,47 @@ function PrivacySection(): React.JSX.Element {
   )
 }
 
-function DataSection(): React.JSX.Element {
+function DataSection({ onWiped }: { onWiped: () => void }): React.JSX.Element {
+  const { wipeAllLocalData } = usePrototype()
+  const [busy, setBusy] = useState(false)
+
+  const confirmWipe = (): void => {
+    Modal.confirm({
+      title: '删除全部本地数据？',
+      okText: '确认删除',
+      okType: 'danger',
+      cancelText: '取消',
+      centered: true,
+      content: (
+        <Typography.Paragraph style={{ marginBottom: 0 }}>
+          将永久删除本机的知识库、资料文件、对话、练习、学习记录与模型密钥，且不可恢复。取消则保留全部数据。
+        </Typography.Paragraph>
+      ),
+      onOk: async () => {
+        setBusy(true)
+        try {
+          const ok = await wipeAllLocalData()
+          if (ok) {
+            message.success('已删除全部本地数据')
+            onWiped()
+          }
+        } finally {
+          setBusy(false)
+        }
+      }
+    })
+  }
+
   return (
     <div className="settings-panel">
       <Typography.Title level={3} style={{ marginTop: 0 }}>
         数据删除
       </Typography.Title>
       <Typography.Paragraph type="secondary">
-        删除全部数据会清除知识库、对话、练习、记录和密钥。本原型仅占位。
+        删除全部数据会清除知识库、资料、对话、练习、记录和密钥，且不可恢复。
       </Typography.Paragraph>
       <div className="settings-card">
-        <Button danger disabled>
+        <Button danger loading={busy} onClick={confirmWipe}>
           删除全部数据
         </Button>
       </div>

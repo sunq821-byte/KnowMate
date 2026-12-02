@@ -17,6 +17,7 @@ export type GateMode =
   | { kind: 'quiz-main'; root: string; userData: string }
   | { kind: 'review-main'; root: string; userData: string }
   | { kind: 'stage3-main'; root: string; userData: string }
+  | { kind: 'wipe-main'; root: string; userData: string }
   | { kind: 'invalid'; reason: string }
 
 function argValue(argv: string[], name: string): string | undefined {
@@ -68,26 +69,29 @@ export function resolveGateMode(argv: string[] = process.argv): GateMode | null 
     argv.includes('--self-explain-check') ||
     argv.includes('--quiz-check') ||
     argv.includes('--review-check') ||
-    argv.includes('--stage3-gate')
+    argv.includes('--stage3-gate') ||
+    argv.includes('--wipe-check')
   ) {
     const root = mkdtempSync(join(tmpdir(), GATE_DIR_PREFIX))
     const userData = join(root, 'userData')
     mkdirSync(userData, { recursive: true })
-    const kind = argv.includes('--stage3-gate')
-      ? 'stage3-main'
-      : argv.includes('--review-check')
-        ? 'review-main'
-        : argv.includes('--quiz-check')
-          ? 'quiz-main'
-          : argv.includes('--self-explain-check')
-            ? 'self-explain-main'
-            : argv.includes('--stage2-gate')
-              ? 'stage2-main'
-              : argv.includes('--learning-check')
-                ? 'learning-main'
-                : argv.includes('--settings-check')
-                  ? 'settings-main'
-                  : 'main'
+    const kind = argv.includes('--wipe-check')
+      ? 'wipe-main'
+      : argv.includes('--stage3-gate')
+        ? 'stage3-main'
+        : argv.includes('--review-check')
+          ? 'review-main'
+          : argv.includes('--quiz-check')
+            ? 'quiz-main'
+            : argv.includes('--self-explain-check')
+              ? 'self-explain-main'
+              : argv.includes('--stage2-gate')
+                ? 'stage2-main'
+                : argv.includes('--learning-check')
+                  ? 'learning-main'
+                  : argv.includes('--settings-check')
+                    ? 'settings-main'
+                    : 'main'
     return { kind, root, userData }
   }
 

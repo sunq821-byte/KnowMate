@@ -15,6 +15,21 @@ export const LEARNING_TIMEOUT_MS = 60_000
 const MAX_RESPONSE_BYTES = 1024 * 1024
 const MAX_STREAM_BYTES = 2 * 1024 * 1024
 
+/** 门禁用：记录学习/测试外发 origin（不含密钥） */
+const outboundOriginsForCheck: string[] = []
+
+export function clearOutboundOriginsForCheck(): void {
+  outboundOriginsForCheck.length = 0
+}
+
+export function getOutboundOriginsForCheck(): string[] {
+  return [...outboundOriginsForCheck]
+}
+
+function noteOutbound(url: URL): void {
+  outboundOriginsForCheck.push(url.origin)
+}
+
 export type TestFailureCategory = 'network' | 'auth' | 'unavailable' | 'timeout' | 'invalid'
 
 /** 错误标识均来自 PRD 第 13 章 */
@@ -105,6 +120,7 @@ export async function testModelConnection(): Promise<{ okConnection: true }> {
   if (!creds) throw Object.assign(new Error(NOT_CONFIGURED.message), { code: NOT_CONFIGURED.code })
 
   const url = buildChatCompletionsUrl(creds.endpoint)
+  noteOutbound(url)
   const controller = new AbortController()
   let timedOut = false
   const timer = setTimeout(() => {
@@ -196,6 +212,7 @@ export async function streamChatCompletion(input: StreamChatInput): Promise<stri
   if (!creds) throw Object.assign(new Error(NOT_CONFIGURED.message), { code: NOT_CONFIGURED.code })
 
   const url = buildChatCompletionsUrl(creds.endpoint)
+  noteOutbound(url)
   const timeoutMs = input.timeoutMs ?? learningTimeoutMs()
   const controller = new AbortController()
   let timedOut = false

@@ -12,6 +12,24 @@ import { SELF_EXPLAIN_DISCLAIMER, WEB_REFERENCE_LABEL } from '../../shared/ipc'
 import { getDb } from '../db/connection'
 import { newId, nowIso } from '../db/ids'
 
+/** PRD FR-REC-001 / TC-EX-11：本地落库失败时对用户可见，不得伪装成发送成功 */
+export const REPLY_SAVE_FAILED_CODE = 'E_REPLY_SAVE_FAILED'
+export const REPLY_SAVE_FAILED_MESSAGE = '这次对话可能没有保存'
+
+function replySaveFailedError(): Error {
+  const err = new Error(REPLY_SAVE_FAILED_MESSAGE) as Error & { code: string }
+  err.code = REPLY_SAVE_FAILED_CODE
+  return err
+}
+
+function requireDb() {
+  try {
+    return getDb()
+  } catch {
+    throw replySaveFailedError()
+  }
+}
+
 interface MessageRow {
   id: string
   conversation_id: string
@@ -222,7 +240,7 @@ export function insertUserMessage(input: {
   requestId: string
   skillSessionId?: string | null
 }): MessageDto {
-  const db = getDb()
+  const db = requireDb()
   const exists = db
     .prepare(`SELECT id, title FROM conversations WHERE id = ?`)
     .get(input.conversationId) as { id: string; title: string | null } | undefined
@@ -230,37 +248,42 @@ export function insertUserMessage(input: {
 
   const id = newId()
   const ts = nowIso()
-  db.transaction(() => {
-    db.prepare(
-      `INSERT INTO messages (
-         id, conversation_id, role, content, learning_mode, result_type,
-         request_id, error_code, retrieval_expanded, skill_session_id,
-         self_explain_feedback, created_at, updated_at
-       ) VALUES (?, ?, 'user', ?, ?, NULL, ?, NULL, 0, ?, NULL, ?, ?)`
-    ).run(
-      id,
-      input.conversationId,
-      input.content,
-      input.learningMode,
-      input.requestId,
-      input.skillSessionId ?? null,
-      ts,
-      ts
-    )
-
-    if (!exists.title) {
-      const title = input.content.trim().slice(0, 20)
+  try {
+    db.transaction(() => {
       db.prepare(
-        `UPDATE conversations SET title = ?, updated_at = ?, last_opened_at = ? WHERE id = ?`
-      ).run(title || '新对话', ts, ts, input.conversationId)
-    } else {
-      db.prepare(`UPDATE conversations SET updated_at = ?, last_opened_at = ? WHERE id = ?`).run(
+        `INSERT INTO messages (
+           id, conversation_id, role, content, learning_mode, result_type,
+           request_id, error_code, retrieval_expanded, skill_session_id,
+           self_explain_feedback, created_at, updated_at
+         ) VALUES (?, ?, 'user', ?, ?, NULL, ?, NULL, 0, ?, NULL, ?, ?)`
+      ).run(
+        id,
+        input.conversationId,
+        input.content,
+        input.learningMode,
+        input.requestId,
+        input.skillSessionId ?? null,
         ts,
-        ts,
-        input.conversationId
+        ts
       )
-    }
-  })()
+
+      if (!exists.title) {
+        const title = input.content.trim().slice(0, 20)
+        db.prepare(
+          `UPDATE conversations SET title = ?, updated_at = ?, last_opened_at = ? WHERE id = ?`
+        ).run(title || '新对话', ts, ts, input.conversationId)
+      } else {
+        db.prepare(`UPDATE conversations SET updated_at = ?, last_opened_at = ? WHERE id = ?`).run(
+          ts,
+          ts,
+          input.conversationId
+        )
+      }
+    })()
+  } catch (err) {
+    if ((err as { code?: string }).code?.startsWith('E_')) throw err
+    throw replySaveFailedError()
+  }
 
   const row = db.prepare(`SELECT * FROM messages WHERE id = ?`).get(id) as MessageRow
   return mapMessage(row, false)
@@ -279,7 +302,7 @@ export function insertAssistantMessage(input: {
   citations?: CitationInsert[]
   webReferences?: WebReferenceInsert[]
 }): MessageDto {
-  const db = getDb()
+  const db = requireDb()
   const id = newId()
   const ts = nowIso()
   const citations = input.citations ?? []
@@ -288,62 +311,67 @@ export function insertAssistantMessage(input: {
     ? serializeSelfExplainFeedback(input.selfExplainFeedback)
     : null
 
-  db.transaction(() => {
-    db.prepare(
-      `INSERT INTO messages (
-         id, conversation_id, role, content, learning_mode, result_type,
-         request_id, error_code, retrieval_expanded, skill_session_id,
-         self_explain_feedback, created_at, updated_at
-       ) VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      id,
-      input.conversationId,
-      input.content,
-      input.learningMode,
-      input.resultType,
-      input.requestId,
-      input.errorCode ?? null,
-      input.retrievalExpanded ? 1 : 0,
-      input.skillSessionId ?? null,
-      feedbackJson,
-      ts,
-      ts
-    )
-
-    const insertCite = db.prepare(
-      `INSERT INTO citations (
-         id, message_id, chunk_id, document_id, document_filename_snapshot,
-         chapter_title_snapshot, page_start, page_end, snippet_text_snapshot,
-         validity, sort_order, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    for (const c of citations) {
-      insertCite.run(
-        newId(),
+  try {
+    db.transaction(() => {
+      db.prepare(
+        `INSERT INTO messages (
+           id, conversation_id, role, content, learning_mode, result_type,
+           request_id, error_code, retrieval_expanded, skill_session_id,
+           self_explain_feedback, created_at, updated_at
+         ) VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
         id,
-        c.chunkId,
-        c.documentId,
-        c.documentFilename,
-        c.chapterTitle,
-        c.pageStart,
-        c.pageEnd,
-        c.snippetText,
-        c.validity,
-        c.sortOrder,
+        input.conversationId,
+        input.content,
+        input.learningMode,
+        input.resultType,
+        input.requestId,
+        input.errorCode ?? null,
+        input.retrievalExpanded ? 1 : 0,
+        input.skillSessionId ?? null,
+        feedbackJson,
+        ts,
         ts
       )
-    }
 
-    const insertWeb = db.prepare(
-      `INSERT INTO web_references (id, message_id, url, title, sort_order, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`
-    )
-    for (const w of webReferences) {
-      insertWeb.run(newId(), id, w.url, w.title, w.sortOrder, ts)
-    }
+      const insertCite = db.prepare(
+        `INSERT INTO citations (
+           id, message_id, chunk_id, document_id, document_filename_snapshot,
+           chapter_title_snapshot, page_start, page_end, snippet_text_snapshot,
+           validity, sort_order, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      for (const c of citations) {
+        insertCite.run(
+          newId(),
+          id,
+          c.chunkId,
+          c.documentId,
+          c.documentFilename,
+          c.chapterTitle,
+          c.pageStart,
+          c.pageEnd,
+          c.snippetText,
+          c.validity,
+          c.sortOrder,
+          ts
+        )
+      }
 
-    db.prepare(`UPDATE conversations SET updated_at = ? WHERE id = ?`).run(ts, input.conversationId)
-  })()
+      const insertWeb = db.prepare(
+        `INSERT INTO web_references (id, message_id, url, title, sort_order, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      for (const w of webReferences) {
+        insertWeb.run(newId(), id, w.url, w.title, w.sortOrder, ts)
+      }
+
+      db.prepare(`UPDATE conversations SET updated_at = ? WHERE id = ?`).run(ts, input.conversationId)
+    })()
+  } catch (err) {
+    if ((err as { code?: string }).code?.startsWith('E_')) throw err
+    throw replySaveFailedError()
+  }
 
   const row = db.prepare(`SELECT * FROM messages WHERE id = ?`).get(id) as MessageRow
   return mapMessage(row, false)

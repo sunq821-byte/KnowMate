@@ -7,9 +7,9 @@
 | 文档名称 | 开发任务清单 / 阶段路线 |
 | 对应需求 | [PRD.md](./PRD.md) 第 18 章 |
 | 测试说明 | [TESTING.md](./TESTING.md) |
-| 文档状态 | **文档体系 P0 已完成**；阶段 1～3 门禁已通过（阶段 3：2026-12-02），**允许进入阶段 4** |
+| 文档状态 | **文档体系 P0 已完成**；阶段 1～4 均已完成；**V1.0（MVP）工程签核：YES**（2026-12-02） |
 | 编写日期 | 2026-11-16 |
-| 最近更新 | 2026-12-02 |
+| 最近更新 | 2026-12-02（阶段 4 第三刀 §16.1 签核） |
 
 原则：按阶段推进；单次只做一个可验证切片；不一口气做完 V1.0。  
 非阻塞 TODO 不得阻止整个项目启动。
@@ -25,7 +25,7 @@
 | 1 资料可学习 | 全局知识库、对话范围、导入、解析、章节、FTS | **完成**（切片 1～5；门禁 2026-11-30：自动 15/15 PASS + 手工项 PASS，**允许进入阶段 2**） |
 | 2 对着教材学 | 技能、来源、资料不足、AI 说明 | **完成**（门禁 2026-11-30：`pnpm check:stage2` ALL PASS，**允许进入阶段 3**） |
 | 3 复述练习回顾 | 复述、练习、需要再看、回顾 | **完成**（门禁 2026-12-02：`pnpm check:stage3` ALL PASS，**允许进入阶段 4**） |
-| 4 异常隐私验收 | 设置验收、密钥、删除、第 16 章 | **未开始**（允许进入） |
+| 4 异常隐私验收 | 设置验收、密钥、删除、第 16 章 | **完成**（2026-12-02）：wipeAll/TC-SEC → 打包 → **§16.1 签核 YES**（`pnpm check:stage4` ALL PASS；报告 [stage4-v1-signoff-20261202.md](./test-reports/stage4-v1-signoff-20261202.md)） |
 
 ---
 
@@ -80,7 +80,7 @@
 | PDF 具体 npm 库未定 | 否 | 是（阻塞解析切片完成） |
 | 中文 FTS 最终方案未定 | 否 | **已关闭**（方案 A） |
 | better-sqlite3 重建脚本未写入 package.json | 否 | 是（阻塞 DB 切片跑通） |
-| 打包器 / asarUnpack | 否 | 否（阶段 4） |
+| 打包器 / asarUnpack | 否 | **已关闭**（阶段 4 第二刀；见 DEPLOYMENT） |
 | Prompt 全文 / 学习 IPC 详型 | 否 | 否（阶段 2） |
 | Playwright | 否 | 否 |
 
@@ -122,7 +122,10 @@
   - **第二刀 练习 FR-QUIZ-001～004（已完成，2026-11-30）：** `user_version=7` 练习三表；同步 `practice:*`；单文档出题 + 基础检查；单选本地判分 / 简答复用自述；错题 `need_review(quiz)`；UI 生成/作答/结束页。`pnpm check:quiz` 11/11；回归 self-explain/stage2/learning/settings/stage1 未回退。报告 [stage3-quiz-20261130.md](./test-reports/stage3-quiz-20261130.md)。  
   - **第三刀 回顾 FR-SKILL-005（已完成，2026-12-02）：** 接通 `learningMode:'review'`；`needReview:startReview`；gather/replay/optional_quiz/source_gone；不升 version。`pnpm check:review` 5/5；回归 quiz/self-explain/learning/stage2/settings/stage1 未回退。报告 [stage3-review-20261202.md](./test-reports/stage3-review-20261202.md)。  
   - **阶段 3 整包门禁（已完成，2026-12-02）：** `pnpm check:stage3`；TC-MAIN-04～06、TC-QUIZ-01～08。报告 [stage3-gate-20261202.md](./test-reports/stage3-gate-20261202.md)。**允许进入阶段 4。**  
-- **阶段 4：** TC-SEC、16.1 完成定义、打包（DEPLOYMENT TODO）。
+- **阶段 4：** TC-SEC、16.1 完成定义、打包。  
+  - **第一刀 wipeAll + TC-SEC 收口（已完成，2026-12-02）：** `settings:wipeAll`；设置页二次确认；TC-SEC-05/06、TC-DATA-04；SEC-01～04 未回退。`pnpm check:wipe` ALL PASS。报告 [stage4-wipe-sec-20261202.md](./test-reports/stage4-wipe-sec-20261202.md)。  
+  - **第二刀 打包落地（已完成，2026-12-02）：** 选定 **electron-builder**；`asarUnpack` 解开 `better-sqlite3`/`*.node`；排除 fixtures/scripts/docs；[DEPLOYMENT.md](./DEPLOYMENT.md)；`build:unpack` + NSIS 产物冒烟；门禁打包忽略已实机确认。报告 [stage4-packaging-20261202.md](./test-reports/stage4-packaging-20261202.md)。  
+  - **第三刀 §16.1 完成定义签核（已完成，2026-12-02）：** `pnpm check:stage4` 串跑 stage1→settings→stage2→stage3→wipe **ALL PASS**；§16.1 六条举证 PASS；最小补测 TC-EX-11（`E_REPLY_SAVE_FAILED`）。**V1.0（MVP）工程完成：YES**。报告 [stage4-v1-signoff-20261202.md](./test-reports/stage4-v1-signoff-20261202.md)。置顶仍为非 P0 技术债，不阻塞签核。
 
 ---
 
@@ -152,6 +155,9 @@
 | 2026-11-30 | 阶段 3 第二刀：v7 练习表；practice IPC 同步生成；QuizPanel；`check:quiz` 11/11；报告 stage3-quiz-20261130.md |
 | 2026-12-02 | 阶段 3 第三刀：回顾技能；needReview:startReview；`check:review` 5/5；报告 stage3-review-20261202.md |
 | 2026-12-02 | 阶段 3 整包门禁：`pnpm check:stage3` ALL PASS（MAIN-04～06、QUIZ-01～08）；settings/stage2/stage1 未回退。**允许进入阶段 4**。报告 stage3-gate-20261202.md |
+| 2026-12-02 | 阶段 4 第一刀：`settings:wipeAll`；TC-SEC-05/06、TC-DATA-04；`check:wipe` ALL PASS；settings/stage2/stage1 未回退。报告 stage4-wipe-sec-20261202.md |
+| 2026-12-02 | 阶段 4 第二刀：electron-builder + asarUnpack + DEPLOYMENT；`build:unpack`/`build:win` 冒烟；check:wipe/stage3/gate:stage1 未回退。报告 stage4-packaging-20261202.md |
+| 2026-12-02 | 阶段 4 第三刀：§16.1 签核；`pnpm check:stage4` ALL PASS；补 TC-EX-11；**V1.0（MVP）工程完成：YES**。报告 stage4-v1-signoff-20261202.md |
 
 ---
 
@@ -171,3 +177,6 @@
 | 1.0 | 2026-11-30 | 阶段 3 第一刀文档定案（need_review / self_explain）；实现与报告待回写 |
 | 1.1 | 2026-11-30 | 阶段 3 第一刀完成：FR-UND-001 + need_review；第二刀=FR-QUIZ |
 | 1.2 | 2026-12-02 | 阶段 3 整包门禁通过；允许进入阶段 4 |
+| 1.3 | 2026-12-02 | 阶段 4 第一刀：wipeAll + TC-SEC-05/06、DATA-04 |
+| 1.4 | 2026-12-02 | 阶段 4 第二刀：打包器/asarUnpack/DEPLOYMENT 关闭 |
+| 1.5 | 2026-12-02 | 阶段 4 第三刀：§16.1 签核 YES；阶段 4 完成 |

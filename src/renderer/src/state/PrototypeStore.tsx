@@ -107,6 +107,8 @@ interface PrototypeActions {
   reparseDocument: (documentId: string) => Promise<void>
   /** 重新读取模型配置；保存 / 删除密钥后由设置页调用 */
   refreshModelSettings: () => Promise<void>
+  /** FR-SET-003：已二次确认后调用；成功则刷新为空学习台；失败返回 false 且不假装已清空 */
+  wipeAllLocalData: () => Promise<boolean>
   setChatDraft: (value: string) => void
   sendLearningAsk: (
     content: string,
@@ -543,8 +545,10 @@ export function PrototypeProvider({ children }: { children: ReactNode }): React.
       })
       if (!result.ok) {
         message.error(result.message)
-        if (result.code === 'E_MODEL_NOT_CONFIGURED') {
+        if (result.code === 'E_MODEL_NOT_CONFIGURED' || result.code === 'E_REPLY_SAVE_FAILED') {
           setChatDraft(text)
+        }
+        if (result.code === 'E_MODEL_NOT_CONFIGURED') {
           setSettingsOpen(true)
         }
         return
@@ -672,6 +676,46 @@ export function PrototypeProvider({ children }: { children: ReactNode }): React.
   const newChat = useCallback(() => {
     void newChatInRepo(null)
   }, [newChatInRepo])
+
+  const wipeAllLocalData = useCallback(async (): Promise<boolean> => {
+    const api = window.knowmate
+    if (!api?.settings?.wipeAll) {
+      message.error('删除接口不可用')
+      return false
+    }
+    const result = await api.settings.wipeAll()
+    if (!result.ok) {
+      message.error(result.message || '删除未完成，可能仍有残留，请重试')
+      return false
+    }
+
+    setDocuments([])
+    setConversations([])
+    setCurrentConversationId(null)
+    setActivePracticeSetId(null)
+    setCenterMode('chat')
+    setLearningRequestId(null)
+    setCiteMessageId(null)
+    setChatDraft('')
+    setKbFocusDocId(null)
+    setSearchQuery('')
+    setSearchResults([])
+    setDefaultAudienceState('self')
+    setSelectedSkillMode(null)
+
+    await refreshModelSettings()
+    await refreshDocuments({ quiet: true })
+
+    if (api.conversation?.create) {
+      const created = await api.conversation.create({ scope: { kind: 'library' } })
+      if (created.ok) {
+        const mapped = mapConversationDto(created.data.conversation, [])
+        setConversations([mapped])
+        setCurrentConversationId(mapped.id)
+      }
+    }
+    return true
+  }, [refreshModelSettings, refreshDocuments])
 
   const loadMessagesFor = useCallback(async (conversationId: string): Promise<void> => {
     const api = window.knowmate
@@ -1054,7 +1098,8 @@ export function PrototypeProvider({ children }: { children: ReactNode }): React.
       loadChaptersForDoc,
       cancelParse,
       reparseDocument,
-      refreshModelSettings
+      refreshModelSettings,
+      wipeAllLocalData
     }),
     [
       documents,
@@ -1111,6 +1156,7 @@ export function PrototypeProvider({ children }: { children: ReactNode }): React.
       cancelParse,
       reparseDocument,
       refreshModelSettings,
+      wipeAllLocalData,
       sendLearningAsk,
       cancelLearning
     ]

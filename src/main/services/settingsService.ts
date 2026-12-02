@@ -1,8 +1,15 @@
+import { app } from 'electron'
+import { existsSync, rmSync } from 'fs'
+import { join } from 'path'
 import type { SettingsPublicDto, SettingsSaveInput } from '../../shared/ipc'
-import { getDb } from '../db/connection'
+import { closeDatabase, getDb, getDbPath, openDatabase } from '../db/connection'
 import { nowIso } from '../db/ids'
 import { clearSetting, getDefaultAudience, getSetting, setSetting } from './appSettingsService'
+import { cancelAllLearningRequests } from './learningOrchestrator'
+import { haltParsePipelineForWipe, startParseService } from './parsePipeline'
 import { getSecretCipher } from './secretStore'
+
+export const WIPE_FAILED_MESSAGE = '删除全部数据未完成，可能仍有残留，请重试'
 
 const K_ENDPOINT = 'model_endpoint'
 const K_MODEL = 'model_name'
@@ -174,4 +181,69 @@ export async function getModelCredentials(): Promise<ModelCredentials | null> {
     }
   }
   return { endpoint, modelName, apiKey: plain }
+}
+
+function removePathQuiet(path: string): void {
+  if (!existsSync(path)) return
+  rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+}
+
+/**
+ * FR-SET-003：删除全部本地数据。无 confirm 入参（二次确认仅 UI）。
+ * 成功仅当空库可重新打开；失败抛 E_DELETE_FAILED，不得伪造成功。
+ */
+export async function wipeAllLocalData(): Promise<{ wiped: true }> {
+  try {
+    cancelAllLearningRequests()
+    try {
+      await haltParsePipelineForWipe()
+    } catch {
+      /* 解析停不干净仍继续删盘 */
+    }
+
+    try {
+      closeDatabase()
+    } catch {
+      /* 已关闭或损坏 */
+    }
+
+    const userData = app.getPath('userData')
+    const dbPath = getDbPath()
+    const filesDir = join(userData, 'files')
+
+    try {
+      removePathQuiet(dbPath)
+      removePathQuiet(`${dbPath}-wal`)
+      removePathQuiet(`${dbPath}-shm`)
+      removePathQuiet(filesDir)
+    } catch {
+      throw coded('E_DELETE_FAILED', WIPE_FAILED_MESSAGE)
+    }
+
+    if (existsSync(dbPath) || existsSync(filesDir)) {
+      throw coded('E_DELETE_FAILED', WIPE_FAILED_MESSAGE)
+    }
+
+    try {
+      openDatabase()
+      startParseService()
+    } catch {
+      throw coded('E_DELETE_FAILED', WIPE_FAILED_MESSAGE)
+    }
+
+    // 产品默认人群由 migrate 种子写入；模型配置键不存在 → hasKey=false
+    const pub = getSettingsPublic()
+    if (pub.hasKey || pub.endpoint || pub.modelName || pub.dataDisclosureAccepted) {
+      throw coded('E_DELETE_FAILED', WIPE_FAILED_MESSAGE)
+    }
+    if (pub.defaultAudience !== 'self') {
+      throw coded('E_DELETE_FAILED', WIPE_FAILED_MESSAGE)
+    }
+
+    return { wiped: true }
+  } catch (err) {
+    const e = err as { code?: string }
+    if (e?.code === 'E_DELETE_FAILED') throw err
+    throw coded('E_DELETE_FAILED', WIPE_FAILED_MESSAGE)
+  }
 }

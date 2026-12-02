@@ -101,7 +101,8 @@ const knowmate: KnowmateApi = {
     get: () => ipcRenderer.invoke('knowmate:settings:get'),
     save: (input: SettingsSaveInput) => ipcRenderer.invoke('knowmate:settings:save', input),
     test: () => ipcRenderer.invoke('knowmate:settings:test'),
-    deleteKey: () => ipcRenderer.invoke('knowmate:settings:deleteKey')
+    deleteKey: () => ipcRenderer.invoke('knowmate:settings:deleteKey'),
+    wipeAll: () => ipcRenderer.invoke('knowmate:settings:wipeAll')
   },
 
   learning: {

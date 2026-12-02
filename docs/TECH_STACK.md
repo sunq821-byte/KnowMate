@@ -9,12 +9,12 @@
 | 对应需求 | [PRD.md](./PRD.md) 文档版本 1.6（2026-11-18 已确认：全局知识库，废弃工作区容器） |
 | 文档状态 | 已确认（开发基线；2026-11-18 同步容器模型，技术栈不变） |
 | 编写日期 | 2026-11-16 |
-| 最近更新 | 2026-11-19（切片 4） |
+| 最近更新 | 2026-12-02（阶段 4 打包：electron-builder + asarUnpack） |
 | 范围 | 桌面壳、主语言、UI、本地存储、PDF 与检索、模型调用、原生模块与密钥约定。不代替 PRD |
 
 产品「做什么、验收什么」以 PRD 为准。本文只回答「用什么实现、为什么这样选」。更换技术须先改本文并征得同意，再改代码。
 
-相关文档：[ARCHITECTURE.md](./ARCHITECTURE.md)、[DATABASE.md](./DATABASE.md)、[IPC_API.md](./IPC_API.md)、[AI_DESIGN.md](./AI_DESIGN.md)
+相关文档：[ARCHITECTURE.md](./ARCHITECTURE.md)、[DATABASE.md](./DATABASE.md)、[IPC_API.md](./IPC_API.md)、[AI_DESIGN.md](./AI_DESIGN.md)、[DEPLOYMENT.md](./DEPLOYMENT.md)
 
 **仓库现状（事实）：** 切片 5：中文 FTS **已决策方案 A（CJK bigram + unicode61）**；`chunks_fts` 已建并与发布/删除双写；`knowmate:retrieval:search` 可按 scope 召回。Main：`pdf-lib` + `pdfjs-dist` + SQLite FTS5。Renderer 不得引用 pdf / sqlite。userData 固定 `knowmate`。
 
@@ -103,11 +103,11 @@ Main（Electron + TS）
 
 | 项 | 状态 | 约定 |
 |----|------|------|
-| 打包器（electron-builder / 其他） | **TODO（未确定）** | 不虚构 `package.json` scripts |
-| 原生模块 | 设计约定 | 打包前须已按**目标 Electron 版本**重建；打包工具通常需 **asarUnpack**（或等价）解开 `better-sqlite3` 原生文件，避免 asar 内无法加载 `.node` |
-| 具体 asarUnpack 配置 | **TODO** | 打包器选定后写入后续 `DEPLOYMENT.md` 与本文附录 |
+| 打包器 | **已选定 electron-builder**（版本以 `pnpm-lock.yaml` 为准；附录快照见 §10） | 与现有 `postinstall` / `rebuild:native`（`install-app-deps`）一致；脚本：`build:unpack`、`build:win` |
+| 原生模块 | **已约定** | 打包前须已按**目标 Electron 版本**重建（`pnpm rebuild:native`）。yml 中 `npmRebuild: false`，打包阶段不再自动 rebuild，避免与 ABI 流程打架 |
+| asarUnpack | **已落地** | `electron-builder.yml`：`**/better-sqlite3/**`、`**/*.node`（另保留 `resources/**`）。细则与验收见 [DEPLOYMENT.md](./DEPLOYMENT.md) |
 
-**阶段 1：** 以「`pnpm dev` 能打开窗并读写 SQLite」为重建成功标准；不阻塞于安装包。
+**阶段 1 开发标准不变：** `pnpm dev` 能开窗并读写 SQLite。安装包冒烟按 DEPLOYMENT §7。
 
 ---
 
@@ -260,7 +260,7 @@ V1.0 不做：非 Windows 验收、OCR、云同步、向量库、离线大模型
 | **中文 FTS** | **已关闭** | §7.3 方案 A；脚本 `scripts/fts-cjk-probe.mjs` |
 | 切块大小 | 解析切片 | 默认可调 |
 | **中文 FTS 最终方案** | **阻塞索引完成验收** | §7 |
-| 打包器与 asarUnpack | 否（阶段 4） | |
+| 打包器与 asarUnpack | **已关闭（阶段 4）** | electron-builder + DEPLOYMENT；见 §4.4 |
 | postinstall 脚本原文 | 脚手架时 | 按 §4.2 |
 
 ---
@@ -310,3 +310,4 @@ V1.0 不做：非 Windows 验收、OCR、云同步、向量库、离线大模型
 | 0.8 | 2026-11-19 | 切片 5：中文 FTS 决策方案 A（CJK bigram）；关闭门禁 |
 | 0.9 | 2026-11-30 | 阶段 2 切片 1：回写 Electron 44.11.3 的 safeStorage Async 核对结果；新增 §6.5（落地约定、测试连接请求假设、硬杀进程风险） |
 | 1.0 | 2026-11-30 | 直接解答：学习上下文 TopK/截断待验证项 |
+| 1.1 | 2026-12-02 | 阶段 4：§4.4 选定 electron-builder；asarUnpack 指向 yml；链到 DEPLOYMENT |

@@ -11,7 +11,13 @@ import { upsertChunkFts } from '../db/ftsSync'
 import { newId, nowIso } from '../db/ids'
 import { WEB_REFERENCE_LABEL } from '../../shared/ipc'
 import { askDirect, cancelLearning } from '../services/learningOrchestrator'
-import { listMessages, repairOrphanUserMessages } from '../services/messageService'
+import {
+  insertAssistantMessage,
+  listMessages,
+  REPLY_SAVE_FAILED_CODE,
+  REPLY_SAVE_FAILED_MESSAGE,
+  repairOrphanUserMessages
+} from '../services/messageService'
 import { createConversation, setConversationAudience } from '../services/conversationService'
 import { saveSettings, deleteModelKey } from '../services/settingsService'
 import { assertAllowedExternalUrl } from '../services/shellService'
@@ -196,6 +202,29 @@ export async function runLearningCheck(userData: string): Promise<boolean> {
         code === 'E_MODEL_NOT_CONFIGURED' && before === after,
         `code=${code} msgs ${before}->${after}`
       ]
+    })
+
+    // ---- TC-EX-11：回复落库失败须可见「未保存」，不得伪装成功 ----
+    await check('TC-EX-11-reply-save-failed', async () => {
+      const conv = createConversation({ scope: { kind: 'library' } })
+      closeDatabase()
+      let code = ''
+      let msg = ''
+      try {
+        insertAssistantMessage({
+          conversationId: conv.id,
+          content: '不应落库的成功假象',
+          learningMode: 'direct',
+          resultType: 'answered',
+          requestId: newId()
+        })
+      } catch (err) {
+        code = (err as { code?: string }).code ?? ''
+        msg = err instanceof Error ? err.message : String(err)
+      }
+      openDatabase()
+      const ok = code === REPLY_SAVE_FAILED_CODE && msg.includes(REPLY_SAVE_FAILED_MESSAGE)
+      return [ok, `code=${code} msg=${msg}`]
     })
 
     // ---- 无资料 ----
