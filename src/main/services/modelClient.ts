@@ -5,6 +5,12 @@ import { getModelCredentials } from './settingsService'
 export const TEST_TIMEOUT_MS = 15_000
 export const TEST_MAX_TOKENS = 1
 /** 学习流式请求超时（待验证） */
+/** 默认 60s；门禁可通过 KM_LEARNING_TIMEOUT_MS（≥1000）缩短，不改变产品校验语义 */
+export function learningTimeoutMs(): number {
+  const n = Number(process.env.KM_LEARNING_TIMEOUT_MS)
+  return Number.isFinite(n) && n >= 1000 ? Math.floor(n) : 60_000
+}
+
 export const LEARNING_TIMEOUT_MS = 60_000
 const MAX_RESPONSE_BYTES = 1024 * 1024
 const MAX_STREAM_BYTES = 2 * 1024 * 1024
@@ -190,7 +196,7 @@ export async function streamChatCompletion(input: StreamChatInput): Promise<stri
   if (!creds) throw Object.assign(new Error(NOT_CONFIGURED.message), { code: NOT_CONFIGURED.code })
 
   const url = buildChatCompletionsUrl(creds.endpoint)
-  const timeoutMs = input.timeoutMs ?? LEARNING_TIMEOUT_MS
+  const timeoutMs = input.timeoutMs ?? learningTimeoutMs()
   const controller = new AbortController()
   let timedOut = false
   const timer = setTimeout(() => {

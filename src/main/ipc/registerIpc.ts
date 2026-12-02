@@ -18,7 +18,10 @@ import type {
   SetDefaultAudienceInput
 } from '../../shared/ipc'
 import { registerLearningIpc } from './learningIpc'
+import { registerNeedReviewIpc } from './needReviewIpc'
+import { registerPracticeIpc } from './practiceIpc'
 import { registerSettingsIpc } from './settingsIpc'
+import { registerShellIpc } from './shellIpc'
 import { checkFtsIntegrity } from '../services/indexService'
 import { searchRetrieval } from '../services/retrievalService'
 import { getDefaultAudience, isAudience, setDefaultAudience } from '../services/appSettingsService'
@@ -60,6 +63,9 @@ export function registerIpc(): void {
   ipcMain.handle('knowmate:ping', (): IpcResult<{ pong: true }> => ok({ pong: true }))
   registerSettingsIpc()
   registerLearningIpc()
+  registerNeedReviewIpc()
+  registerPracticeIpc()
+  registerShellIpc()
 
   ipcMain.handle(
     'knowmate:conversation:create',

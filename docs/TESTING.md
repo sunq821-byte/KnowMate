@@ -9,7 +9,7 @@
 | 阶段门禁 | [ROADMAP.md](./ROADMAP.md) |
 | 文档状态 | 已确认初稿（夹具落地后回写路径；2026-11-18 补充知识库口径） |
 | 编写日期 | 2026-11-16 |
-| 最近更新 | 2026-11-30 |
+| 最近更新 | 2026-12-02（阶段 3 整包门禁 §4.3.2） |
 
 原则：
 
@@ -79,20 +79,66 @@ TC-MAIN-09、TC-MAIN-10、TC-MAIN-11 依赖对话与检索，随阶段 2 执行�
 
 ### 4.2 阶段 2
 
-执行：TC-MAIN-02、03、07、08；TC-CITE-01～07。  
+执行：TC-MAIN-02、03、07、08、09、10、11；TC-CITE-01～07；回归 TC-EX-08/09/10。  
+（对齐 PRD §18.3 进入阶段 3 条件。）
 
-**切片 1（模型设置，已完成）：** 提前覆盖 TC-SEC-01～04（完整 TC-SEC 仍在阶段 4 复验）。命令：`pnpm check:settings`、`node scripts/ui-check-settings.mjs`。报告 [stage2-slice1-settings-20261130.md](./test-reports/stage2-slice1-settings-20261130.md)。
+**自动门禁入口：** `pnpm check:stage2`（先 `pnpm build`，再 `electron . --stage2-gate`）。
 
-**切片 2 前置（文档，2026-11-30）：** 流式方案 B 与 learning IPC / messages DDL 已写入 IPC_API §8、DATABASE §9.1、[ADR](./adr/ADR-20261130-learning-stream.md)。无新的自动化门禁命令（实现切片再补）。
+- 临时 userData 规则与阶段 1 门禁相同（`km-stage1-gate-*`）。
+- 内含完整 `check:learning`，并补 MAIN-09/10/11、CITE-01～06、EX-09、MAIN-08 parsing。
+- 退出码 0 = 自动项全部 PASS → **允许进入阶段 3**；1 = 否。
+- MANUAL：`/`/`+` UI 范围选择器（自动化已用 `setScope` / conversation 导入等价，不阻塞自动结论）。
 
-**直接解答（已完成，2026-11-30）：** `pnpm check:learning`（临时 userData + 假模型）。报告 [stage2-direct-answer-20261130.md](./test-reports/stage2-direct-answer-20261130.md)。覆盖 TC-MAIN-02/08 子集、TC-EX-08/10、停止、孤儿修复、非整本上下文日志。TC-CITE-07 与费曼仍未做。
+**门禁记录（2026-11-30）：** 自动 ALL PASS。报告 [stage2-gate-20261130.md](./test-reports/stage2-gate-20261130.md)。**允许进入阶段 3：YES。**
 
-额外检查：一次学习请求上下文未含整本文档（日志 `[learning.context] no_full_pdf=true`）。
+**切片归档：**
+
+| 切片 | 命令 / 报告 |
+|------|-------------|
+| 模型设置 | `pnpm check:settings`；[stage2-slice1-settings-20261130.md](./test-reports/stage2-slice1-settings-20261130.md) |
+| 直接解答 | `pnpm check:learning`；[stage2-direct-answer-20261130.md](./test-reports/stage2-direct-answer-20261130.md) |
+| AI 说明 | 含于 `check:learning`；[stage2-ai-explain-20261130.md](./test-reports/stage2-ai-explain-20261130.md) |
+| 费曼/西蒙 | 含于 `check:learning`；[stage2-skills-feynman-simon-20261130.md](./test-reports/stage2-skills-feynman-simon-20261130.md) |
+
+额外检查：一次学习请求上下文未含整本文档（日志 `[learning.context] no_full_pdf=true`；门禁 TC-CITE-06）。
 
 ### 4.3 阶段 3
 
 执行：TC-MAIN-04～06；TC-QUIZ-01～08。  
 不将 TC-QUIZ-09～12 作为 V1.0 门禁。
+
+#### 4.3.1 第一刀：复述反馈（FR-UND-001）
+
+| 项 | 说明 |
+|----|------|
+| 主验收 | **TC-MAIN-04**：故意遗漏要点的自述 → 指出具体卡壳 + 来源 + 非测评声明 |
+| 补充对照 | FR-UND-001：分类反馈；资料不足不给对错；失败重试原文仍在；无掌握百分比 |
+| 需要再看 | 有遗漏/卡壳时落库；`needReview:list` 重启可查；`remove` 软删后默认 list 不可见 |
+| 回归 | `pnpm check:stage2`、`check:learning`、`check:settings`、`gate:stage1` 不回退 |
+| 工程 | typecheck；`lint --quiet` 0 error |
+| 报告 | `docs/test-reports/stage3-self-explain-YYYYMMDD.md` |
+| 自动化 | `pnpm check:self-explain`（2026-11-30：8/8 PASS）；报告 [stage3-self-explain-20261130.md](./test-reports/stage3-self-explain-20261130.md) |
+
+常量待验证：`SHORT_INPUT_MAX=20`（字）、知识点截断 `N=40`。
+
+#### 4.3.2 阶段 3 整包门禁
+
+对齐 PRD 18.4 进入条件（TC-MAIN-04～06、TC-QUIZ-01～08；**不含** QUIZ-09～12）。
+
+| 项 | 说明 |
+|----|------|
+| 命令 | `pnpm check:stage3` → `electron . --stage3-gate` |
+| 实现 | `src/main/gate/stage3Check.ts`：子进程串跑 self-explain / quiz / review / learning；本进程 TC-MAIN-06 关库重开 |
+| 覆盖映射 | MAIN-04→self-explain；MAIN-05→quiz；MAIN-06→关库重开；QUIZ-01～05/08→quiz；QUIZ-06→review；QUIZ-07→learning（费曼 direct_answer） |
+| 回归（门禁外或随后执行） | `check:settings`、`check:stage2`、`gate:stage1`；typecheck；相关 lint 0 error |
+| MANUAL | `MANUAL-TC-MAIN-06-UI`：真退出再打开抽验；**不阻塞**自动结论 |
+| 通过标准 | 自动项全部 PASS → **允许进入阶段 4：YES** |
+| 报告 | `docs/test-reports/stage3-gate-YYYYMMDD.md` |
+| 排除 | TC-QUIZ-09～12；wipeAll / TC-SEC；置顶 |
+
+**门禁记录（2026-12-02）：** 自动 ALL PASS。报告 [stage3-gate-20261202.md](./test-reports/stage3-gate-20261202.md)。**允许进入阶段 4：YES。**（`MANUAL-TC-MAIN-06-UI` 建议抽验，不阻塞。）
+
+三刀切片报告：[stage3-self-explain-20261130.md](./test-reports/stage3-self-explain-20261130.md)、[stage3-quiz-20261130.md](./test-reports/stage3-quiz-20261130.md)、[stage3-review-20261202.md](./test-reports/stage3-review-20261202.md)。
 
 ### 4.4 阶段 4
 
@@ -137,3 +183,6 @@ TC-MAIN-09、TC-MAIN-10、TC-MAIN-11 依赖对话与检索，随阶段 2 执行�
 | 0.3 | 2026-11-30 | 阶段 1 夹具补齐（真加密 FX-ENCRYPT、FX-LARGE / FX-SLOW 运行时生成、FX-PARTIAL 真实单页失败、中文正文字体）；写明门禁入口 `pnpm gate:stage1` 及仅开发可用的限制；首份门禁报告 |
 | 0.4 | 2026-11-30 | §4.2：切片 1 完成说明；切片 2 前置与「直接解答」验收草稿 |
 | 0.5 | 2026-11-30 | 直接解答：`pnpm check:learning` 与报告路径 |
+| 0.6 | 2026-11-30 | §4.2 阶段 2 门禁：`pnpm check:stage2`；MAIN-09/10/11 与 CITE 全表；允许进入阶段 3 |
+| 0.7 | 2026-11-30 | §4.3.1 阶段 3 第一刀复述反馈验收（TC-MAIN-04、need_review、回归命令） |
+| 0.8 | 2026-12-02 | §4.3.2 阶段 3 整包门禁：`pnpm check:stage3`；允许进入阶段 4 |

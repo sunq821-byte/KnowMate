@@ -17,7 +17,12 @@ import { searchRetrieval } from '../services/retrievalService'
 import { getDefaultAudience, setDefaultAudience } from '../services/appSettingsService'
 import { isGateTempPath, type GateMode } from './gateMode'
 import { runLearningCheck } from './learningCheck'
+import { runQuizCheck } from './quizCheck'
+import { runReviewCheck } from './reviewCheck'
+import { runSelfExplainCheck } from './selfExplainCheck'
 import { runSettingsCheck, runSettingsPhaseB } from './settingsCheck'
+import { runStage2Gate } from './stage2Check'
+import { runStage3Gate } from './stage3Check'
 
 type GateResult = 'PASS' | 'FAIL' | 'BLOCKED'
 
@@ -594,6 +599,41 @@ export async function runGate(mode: GateMode): Promise<number> {
       case 'learning-main': {
         try {
           return (await runLearningCheck(mode.userData)) ? 0 : 1
+        } finally {
+          removeGateRoot(mode.root)
+        }
+      }
+      case 'stage2-main': {
+        try {
+          return (await runStage2Gate(mode.userData)) ? 0 : 1
+        } finally {
+          removeGateRoot(mode.root)
+        }
+      }
+      case 'self-explain-main': {
+        try {
+          return (await runSelfExplainCheck(mode.userData)) ? 0 : 1
+        } finally {
+          removeGateRoot(mode.root)
+        }
+      }
+      case 'quiz-main': {
+        try {
+          return (await runQuizCheck(mode.userData)) ? 0 : 1
+        } finally {
+          removeGateRoot(mode.root)
+        }
+      }
+      case 'review-main': {
+        try {
+          return (await runReviewCheck(mode.userData)) ? 0 : 1
+        } finally {
+          removeGateRoot(mode.root)
+        }
+      }
+      case 'stage3-main': {
+        try {
+          return (await runStage3Gate(mode.userData)) ? 0 : 1
         } finally {
           removeGateRoot(mode.root)
         }

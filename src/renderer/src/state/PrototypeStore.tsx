@@ -64,6 +64,10 @@ interface PrototypeState {
   learningRequestId: string | null
   /** 右栏当前展示来源的助手消息 id */
   citeMessageId: string | null
+  /** 顶栏点选的技能；null 表示按人群默认 */
+  selectedSkillMode: 'feynman' | 'simon' | null
+  /** 当前打开的练习 setId；null 表示练习页待生成 */
+  activePracticeSetId: string | null
 }
 
 interface PrototypeActions {
@@ -104,9 +108,28 @@ interface PrototypeActions {
   /** 重新读取模型配置；保存 / 删除密钥后由设置页调用 */
   refreshModelSettings: () => Promise<void>
   setChatDraft: (value: string) => void
-  sendLearningAsk: (content: string) => Promise<void>
+  sendLearningAsk: (
+    content: string,
+    opts?: {
+      learningMode?: 'direct' | 'feynman' | 'simon' | 'review'
+      skillAction?:
+        | 'continue'
+        | 'direct_answer'
+        | 'confirm_point'
+        | 'switch_skill'
+        | 'self_explain'
+      knowledgePoint?: string
+      documentId?: string
+      chapterId?: string
+      needReviewId?: string
+    }
+  ) => Promise<void>
+  startNeedReview: (needReviewId: string) => Promise<void>
   cancelLearning: () => Promise<void>
   setCiteMessageId: (id: string | null) => void
+  setSelectedSkillMode: (mode: 'feynman' | 'simon' | null) => void
+  setActivePracticeSetId: (id: string | null) => void
+  openPractice: (setId?: string | null) => void
 }
 
 type PrototypeContextValue = PrototypeState &
@@ -148,6 +171,7 @@ export function PrototypeProvider({ children }: { children: ReactNode }): React.
   const [conversations, setConversations] = useState<Conversation[]>([])
   const [currentConversationId, setCurrentConversationId] = useState<string | null>(null)
   const [centerMode, setCenterMode] = useState<CenterMode>('chat')
+  const [activePracticeSetId, setActivePracticeSetId] = useState<string | null>(null)
   const [leftCollapsed, setLeftCollapsed] = useState(false)
   const [rightCollapsed, setRightCollapsed] = useState(false)
   const [defaultAudience, setDefaultAudienceState] = useState<Audience>('self')
@@ -172,6 +196,8 @@ export function PrototypeProvider({ children }: { children: ReactNode }): React.
   const [chatDraft, setChatDraft] = useState('')
   const [learningRequestId, setLearningRequestId] = useState<string | null>(null)
   const [citeMessageId, setCiteMessageId] = useState<string | null>(null)
+  /** null = 发送时省略 learningMode，按人群默认 */
+  const [selectedSkillMode, setSelectedSkillMode] = useState<'feynman' | 'simon' | null>(null)
 
   const refreshModelSettings = useCallback(async (): Promise<void> => {
     const api = window.knowmate
@@ -332,7 +358,7 @@ export function PrototypeProvider({ children }: { children: ReactNode }): React.
           setConversations((prev) => patchConversationMessages(prev, activeId!, () => mappedMsgs))
           const lastCited = [...mappedMsgs]
             .reverse()
-            .find((m) => m.role === 'assistant' && m.hasCite)
+            .find((m) => m.role === 'assistant' && (m.hasCite || m.hasWebRefs))
           setCiteMessageId(lastCited?.id ?? null)
         }
       }
@@ -429,13 +455,24 @@ export function PrototypeProvider({ children }: { children: ReactNode }): React.
       if (ev.kind === 'final') {
         setLearningRequestId((cur) => (cur === ev.requestId ? null : cur))
         const finalMsg = ev.message ? mapMessageDto(ev.message) : null
+        if (
+          finalMsg?.learningMode === 'feynman' ||
+          finalMsg?.learningMode === 'simon' ||
+          finalMsg?.learningMode === 'review'
+        ) {
+          setSelectedSkillMode(
+            finalMsg.learningMode === 'review' ? null : finalMsg.learningMode
+          )
+        } else if (finalMsg?.learningMode === 'direct') {
+          /* 直接解答不改顶栏技能选择 */
+        }
         setConversations((prev) =>
           patchConversationMessages(prev, ev.conversationId, (msgs) => {
             const withoutStream = msgs.filter((m) => m.id !== `stream-${ev.requestId}`)
             return finalMsg ? [...withoutStream, finalMsg] : withoutStream
           })
         )
-        if (finalMsg?.hasCite) {
+        if (finalMsg?.hasCite || finalMsg?.hasWebRefs) {
           setCiteMessageId(finalMsg.id)
           setRightCollapsed(false)
         }
@@ -445,7 +482,22 @@ export function PrototypeProvider({ children }: { children: ReactNode }): React.
   }, [])
 
   const sendLearningAsk = useCallback(
-    async (content: string): Promise<void> => {
+    async (
+      content: string,
+      opts?: {
+        learningMode?: 'direct' | 'feynman' | 'simon' | 'review'
+        skillAction?:
+          | 'continue'
+          | 'direct_answer'
+          | 'confirm_point'
+          | 'switch_skill'
+          | 'self_explain'
+        knowledgePoint?: string
+        documentId?: string
+        chapterId?: string
+        needReviewId?: string
+      }
+    ): Promise<void> => {
       const text = content.trim()
       if (!text) return
       if (!modelConfigured) {
@@ -478,10 +530,16 @@ export function PrototypeProvider({ children }: { children: ReactNode }): React.
         return
       }
       setChatDraft('')
+      const learningMode = opts?.learningMode ?? selectedSkillMode ?? undefined
       const result = await api.learning.ask({
         conversationId,
         content: text,
-        learningMode: 'direct'
+        ...(learningMode ? { learningMode } : {}),
+        ...(opts?.skillAction ? { skillAction: opts.skillAction } : {}),
+        ...(opts?.knowledgePoint ? { knowledgePoint: opts.knowledgePoint } : {}),
+        ...(opts?.documentId ? { documentId: opts.documentId } : {}),
+        ...(opts?.chapterId ? { chapterId: opts.chapterId } : {}),
+        ...(opts?.needReviewId ? { needReviewId: opts.needReviewId } : {})
       })
       if (!result.ok) {
         message.error(result.message)
@@ -493,13 +551,18 @@ export function PrototypeProvider({ children }: { children: ReactNode }): React.
       }
       setLearningRequestId(result.data.requestId)
       const userMsg = mapMessageDto(result.data.userMessage)
+      if (userMsg.learningMode === 'feynman' || userMsg.learningMode === 'simon') {
+        setSelectedSkillMode(userMsg.learningMode)
+      }
+      if (userMsg.learningMode === 'review') {
+        setCenterMode('chat')
+      }
       setConversations((prev) =>
         patchConversationMessages(prev, conversationId!, (msgs) => {
           if (msgs.some((m) => m.id === userMsg.id)) return msgs
           return [...msgs, userMsg]
         })
       )
-      // 标题可能已由 Main 写入
       void api.conversation.open({ id: conversationId! }).then((r) => {
         if (!r.ok) return
         setConversations((prev) =>
@@ -510,7 +573,7 @@ export function PrototypeProvider({ children }: { children: ReactNode }): React.
         )
       })
     },
-    [modelConfigured, currentConversationId, learningRequestId, documents]
+    [modelConfigured, currentConversationId, learningRequestId, documents, selectedSkillMode]
   )
 
   const cancelLearning = useCallback(async (): Promise<void> => {
@@ -520,6 +583,57 @@ export function PrototypeProvider({ children }: { children: ReactNode }): React.
     const result = await api.learning.cancel({ requestId: learningRequestId })
     if (!result.ok) message.error(result.message)
   }, [learningRequestId])
+
+  const startNeedReview = useCallback(
+    async (needReviewId: string): Promise<void> => {
+      if (!modelConfigured) {
+        message.warning('请先配置模型服务')
+        setSettingsOpen(true)
+        return
+      }
+      const api = window.knowmate?.needReview?.startReview
+      if (!api) {
+        message.error('回顾入口不可用')
+        return
+      }
+      if (learningRequestId) {
+        message.warning('请等待当前回复结束或先停止')
+        return
+      }
+      const result = await api({
+        id: needReviewId,
+        conversationId: currentConversationId ?? undefined
+      })
+      if (!result.ok) {
+        message.error(result.message)
+        return
+      }
+      setCenterMode('chat')
+      setLearningRequestId(result.data.requestId)
+      const conversationId = result.data.userMessage.conversationId
+      const userMsg = mapMessageDto(result.data.userMessage)
+      setCurrentConversationId(conversationId)
+      setConversations((prev) =>
+        patchConversationMessages(prev, conversationId, (msgs) => {
+          if (msgs.some((m) => m.id === userMsg.id)) return msgs
+          return [...msgs, userMsg]
+        })
+      )
+      const open = window.knowmate?.conversation?.open
+      if (open) {
+        const r = await open({ id: conversationId })
+        if (r.ok) {
+          setConversations((prev) =>
+            upsertConversation(
+              prev,
+              keepMessages(prev, mapConversationDto(r.data.conversation, documents))
+            )
+          )
+        }
+      }
+    },
+    [modelConfigured, learningRequestId, currentConversationId, documents]
+  )
 
   const currentConversation = conversations.find((c) => c.id === currentConversationId) ?? null
 
@@ -569,7 +683,9 @@ export function PrototypeProvider({ children }: { children: ReactNode }): React.
     }
     const mapped = result.data.messages.map(mapMessageDto)
     setConversations((prev) => patchConversationMessages(prev, conversationId, () => mapped))
-    const lastCited = [...mapped].reverse().find((m) => m.role === 'assistant' && m.hasCite)
+    const lastCited = [...mapped]
+      .reverse()
+      .find((m) => m.role === 'assistant' && (m.hasCite || m.hasWebRefs))
     setCiteMessageId(lastCited?.id ?? null)
   }, [])
 
@@ -820,6 +936,11 @@ export function PrototypeProvider({ children }: { children: ReactNode }): React.
     setKbFocusDocId(null)
   }, [])
 
+  const openPractice = useCallback((setId?: string | null) => {
+    setActivePracticeSetId(setId ?? null)
+    setCenterMode('quiz')
+  }, [])
+
   const runConversationSearch = useCallback(
     async (q: string) => {
       const trimmed = q.trim()
@@ -876,8 +997,14 @@ export function PrototypeProvider({ children }: { children: ReactNode }): React.
       learningRequestId,
       citeMessageId,
       setCiteMessageId,
+      selectedSkillMode,
+      setSelectedSkillMode,
+      activePracticeSetId,
+      setActivePracticeSetId,
+      openPractice,
       sendLearningAsk,
       cancelLearning,
+      startNeedReview,
       effectiveAudience,
       newChat,
       newChatInRepo: (documentId) => {
@@ -954,6 +1081,10 @@ export function PrototypeProvider({ children }: { children: ReactNode }): React.
       chatDraft,
       learningRequestId,
       citeMessageId,
+      selectedSkillMode,
+      activePracticeSetId,
+      openPractice,
+      startNeedReview,
       effectiveAudience,
       newChat,
       newChatInRepo,

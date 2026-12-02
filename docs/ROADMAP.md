@@ -7,9 +7,9 @@
 | 文档名称 | 开发任务清单 / 阶段路线 |
 | 对应需求 | [PRD.md](./PRD.md) 第 18 章 |
 | 测试说明 | [TESTING.md](./TESTING.md) |
-| 文档状态 | **文档体系 P0 已完成**；阶段 1 切片 1～5 已落地；阶段 1 门禁已通过（2026-11-30），进入阶段 2 |
+| 文档状态 | **文档体系 P0 已完成**；阶段 1～3 门禁已通过（阶段 3：2026-12-02），**允许进入阶段 4** |
 | 编写日期 | 2026-11-16 |
-| 最近更新 | 2026-11-30 |
+| 最近更新 | 2026-12-02 |
 
 原则：按阶段推进；单次只做一个可验证切片；不一口气做完 V1.0。  
 非阻塞 TODO 不得阻止整个项目启动。
@@ -23,9 +23,9 @@
 | 0 确认范围 | PRD 作为开发基线 | **已完成**（2026-11-16） |
 | 文档体系（P0 工程化） | 选型/架构/库表/IPC/安全/测试说明可指导阶段 1 | **已完成**（2026-11-16） |
 | 1 资料可学习 | 全局知识库、对话范围、导入、解析、章节、FTS | **完成**（切片 1～5；门禁 2026-11-30：自动 15/15 PASS + 手工项 PASS，**允许进入阶段 2**） |
-| 2 对着教材学 | 技能、来源、资料不足、AI 说明 | **进行中**：模型设置 + **直接解答已完成**；下一刀：引用强化 / 资料不足+AI 说明，或费曼/西蒙 |
-| 3 复述练习回顾 | 复述、练习、需要再看、回顾 | 未开始 |
-| 4 异常隐私验收 | 设置验收、密钥、删除、第 16 章 | 未开始 |
+| 2 对着教材学 | 技能、来源、资料不足、AI 说明 | **完成**（门禁 2026-11-30：`pnpm check:stage2` ALL PASS，**允许进入阶段 3**） |
+| 3 复述练习回顾 | 复述、练习、需要再看、回顾 | **完成**（门禁 2026-12-02：`pnpm check:stage3` ALL PASS，**允许进入阶段 4**） |
+| 4 异常隐私验收 | 设置验收、密钥、删除、第 16 章 | **未开始**（允许进入） |
 
 ---
 
@@ -111,10 +111,17 @@
 
 - **阶段 2：** 设置前置 → 直接解答 → 引用 → 费曼/西蒙 → 资料不足与 AI 说明。门禁见 PRD TC-MAIN-02/03/07/08、TC-CITE。  
   - **切片 1 模型设置（已完成，2026-11-30）：** `settings:get/save/test/deleteKey`、设置页、未配置聊天入口。报告 [stage2-slice1-settings-20261130.md](./test-reports/stage2-slice1-settings-20261130.md)。  
-  - **切片 2 前置（文档定案，2026-11-30）：** 流式选定 **方案 B**（[ADR](./adr/ADR-20261130-learning-stream.md)）；`messages`/`citations` DDL 与 `learning:*` / `listMessages` / `citation:get` 类型写入 IPC_API §8、DATABASE §9.1。`web_references` / `shell.openExternal` 延后到 AI 说明切片。  
-  - **直接解答（已完成，2026-11-30）：** `user_version=3`、`learning:*`、流式 B、UI 发送/停止/来源。报告 [stage2-direct-answer-20261130.md](./test-reports/stage2-direct-answer-20261130.md)。**未做** 费曼/西蒙、AI 说明、练习。  
-  - **建议下一刀：** 资料不足 + AI 说明（`web_references` + `shell.openExternal` + TC-CITE-07），或费曼/西蒙技能会话。  
+  - **切片 2 前置（文档定案，2026-11-30）：** 流式选定 **方案 B**（[ADR](./adr/ADR-20261130-learning-stream.md)）；`messages`/`citations` DDL 与 `learning:*` / `listMessages` / `citation:get` 类型写入 IPC_API §8、DATABASE §9.1。  
+  - **直接解答（已完成，2026-11-30）：** `user_version=3`、`learning:*`、流式 B、UI 发送/停止/来源。报告 [stage2-direct-answer-20261130.md](./test-reports/stage2-direct-answer-20261130.md)。  
+  - **资料不足 + AI 说明（已完成，2026-11-30）：** `user_version=4`、`web_references`、`shell.openExternal`、`general_knowledge`（TC-CITE-07）。报告 [stage2-ai-explain-20261130.md](./test-reports/stage2-ai-explain-20261130.md)。  
+  - **费曼 / 西蒙（已完成，2026-11-30）：** `user_version=5`；FR-SKILL-002/003/004；TC-MAIN-03/07。报告 [stage2-skills-feynman-simon-20261130.md](./test-reports/stage2-skills-feynman-simon-20261130.md)。  
+  - **阶段 2 门禁（已完成，2026-11-30）：** `pnpm check:stage2`；TC-MAIN-02/03/07～11、TC-CITE-01～07、TC-EX-08/09/10。报告 [stage2-gate-20261130.md](./test-reports/stage2-gate-20261130.md)。**允许进入阶段 3。**  
+
 - **阶段 3：** 复述、练习、回顾。  
+  - **第一刀 复述反馈 FR-UND-001（已完成，2026-11-30）：** `user_version=6` `need_review`；`skillAction:'self_explain'`；反馈引擎与费曼共用；`needReview:list|remove`；UI 入口 + 分区反馈。`pnpm check:self-explain` 8/8；回归 stage2/learning/settings/stage1 未回退。报告 [stage3-self-explain-20261130.md](./test-reports/stage3-self-explain-20261130.md)。  
+  - **第二刀 练习 FR-QUIZ-001～004（已完成，2026-11-30）：** `user_version=7` 练习三表；同步 `practice:*`；单文档出题 + 基础检查；单选本地判分 / 简答复用自述；错题 `need_review(quiz)`；UI 生成/作答/结束页。`pnpm check:quiz` 11/11；回归 self-explain/stage2/learning/settings/stage1 未回退。报告 [stage3-quiz-20261130.md](./test-reports/stage3-quiz-20261130.md)。  
+  - **第三刀 回顾 FR-SKILL-005（已完成，2026-12-02）：** 接通 `learningMode:'review'`；`needReview:startReview`；gather/replay/optional_quiz/source_gone；不升 version。`pnpm check:review` 5/5；回归 quiz/self-explain/learning/stage2/settings/stage1 未回退。报告 [stage3-review-20261202.md](./test-reports/stage3-review-20261202.md)。  
+  - **阶段 3 整包门禁（已完成，2026-12-02）：** `pnpm check:stage3`；TC-MAIN-04～06、TC-QUIZ-01～08。报告 [stage3-gate-20261202.md](./test-reports/stage3-gate-20261202.md)。**允许进入阶段 4。**  
 - **阶段 4：** TC-SEC、16.1 完成定义、打包（DEPLOYMENT TODO）。
 
 ---
@@ -137,6 +144,14 @@
 | 2026-11-30 | 阶段 2 切片 1（模型设置）：Main `SettingsService`（safeStorage Async API，密文 base64 存 `app_settings.key_ciphertext`）+ `settings:get/save/test/deleteKey` + 设置页「模型服务」+ 聊天区未配置入口（保留输入）。`pnpm check:settings` 19/19 PASS，UI 驱动检查 24/24 PASS，`pnpm gate:stage1` 仍 15/15 PASS。未做发送 / 学习 / `wipeAll` |
 | 2026-11-30 | 阶段 2 切片 2 前置（只改文档）：流式方案 B；messages/citations 可执行 DDL（建议 user_version=3）；learning ask/cancel/progress、listMessages、citation.get 类型契约；下一刀「直接解答」 |
 | 2026-11-30 | 阶段 2 直接解答实现：v3 迁移；LearningOrchestrator + ModelClient stream；Renderer 发送/停止/listMessages/右栏来源；`pnpm check:learning` 8/8；gate:stage1 与 check:settings 未回退 |
+| 2026-11-30 | 阶段 2 资料不足 + AI 说明：v4/`web_references`；`shell.openExternal`；方案 A 一般知识分支；UI「AI 说明」+ 未核验链接；`check:learning` 13/13；settings/stage1 未回退。报告 stage2-ai-explain-20261130.md |
+| 2026-11-30 | 阶段 2 费曼/西蒙完成：v5 skill 表；learningMode/skillAction；UI 接通；check:learning 18/18；settings/stage1 未回退。报告 stage2-skills-feynman-simon-20261130.md |
+| 2026-11-30 | 阶段 2 门禁：`pnpm check:stage2` ALL PASS（MAIN-09/10/11、CITE-01～07、EX-08/09/10）；settings/stage1 未回退。**允许进入阶段 3**。报告 stage2-gate-20261130.md |
+| 2026-11-30 | 阶段 3 第一刀文档定案：DATABASE §9.4 / IPC §8.4.3～8.6 / AI_DESIGN §5.6；收口 citation 校验、upsert 键、result_type、short_input、软删 list |
+| 2026-11-30 | 阶段 3 第一刀实现完成：v6/`need_review`、自述引擎、费曼双写、UI、`check:self-explain` 8/8；报告 stage3-self-explain-20261130.md |
+| 2026-11-30 | 阶段 3 第二刀：v7 练习表；practice IPC 同步生成；QuizPanel；`check:quiz` 11/11；报告 stage3-quiz-20261130.md |
+| 2026-12-02 | 阶段 3 第三刀：回顾技能；needReview:startReview；`check:review` 5/5；报告 stage3-review-20261202.md |
+| 2026-12-02 | 阶段 3 整包门禁：`pnpm check:stage3` ALL PASS（MAIN-04～06、QUIZ-01～08）；settings/stage2/stage1 未回退。**允许进入阶段 4**。报告 stage3-gate-20261202.md |
 
 ---
 
@@ -150,3 +165,9 @@
 | 0.4 | 2026-11-30 | 阶段 1 门禁记录；更正「章节扩大一次未做」 |
 | 0.5 | 2026-11-30 | 阶段 2 状态改为进行中；记录切片 1（模型设置）范围与未做项 |
 | 0.6 | 2026-11-30 | 切片 2 前置文档定案：流式 B、messages/citations、learning IPC；下一实现切片=直接解答 |
+| 0.7 | 2026-11-30 | 资料不足 + AI 说明完成；下一刀=费曼/西蒙 |
+| 0.8 | 2026-11-30 | 费曼/西蒙完成（v5 DDL、skillAction、状态机、TC-MAIN-03/07） |
+| 0.9 | 2026-11-30 | 阶段 2 门禁通过；允许进入阶段 3；第一刀=FR-UND-001 |
+| 1.0 | 2026-11-30 | 阶段 3 第一刀文档定案（need_review / self_explain）；实现与报告待回写 |
+| 1.1 | 2026-11-30 | 阶段 3 第一刀完成：FR-UND-001 + need_review；第二刀=FR-QUIZ |
+| 1.2 | 2026-12-02 | 阶段 3 整包门禁通过；允许进入阶段 4 |

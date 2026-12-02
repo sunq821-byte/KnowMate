@@ -4,8 +4,11 @@ import type {
   ConversationListMessagesInput,
   LearningMode,
   MessageDto,
-  MessageResultType
+  MessageResultType,
+  SelfExplainFeedbackDto,
+  WebReferenceDto
 } from '../../shared/ipc'
+import { SELF_EXPLAIN_DISCLAIMER, WEB_REFERENCE_LABEL } from '../../shared/ipc'
 import { getDb } from '../db/connection'
 import { newId, nowIso } from '../db/ids'
 
@@ -19,6 +22,8 @@ interface MessageRow {
   request_id: string | null
   error_code: string | null
   retrieval_expanded: number
+  skill_session_id: string | null
+  self_explain_feedback: string | null
   created_at: string
   updated_at: string
 }
@@ -48,6 +53,21 @@ export interface CitationInsert {
   snippetText: string
   validity: CitationValidity
   sortOrder: number
+}
+
+export interface WebReferenceInsert {
+  url: string
+  title: string | null
+  sortOrder: number
+}
+
+interface WebRefRow {
+  id: string
+  message_id: string
+  url: string
+  title: string | null
+  sort_order: number
+  created_at: string
 }
 
 function validationError(message: string): Error {
@@ -106,7 +126,76 @@ function loadCitations(messageId: string, refresh: boolean): CitationDto[] {
   return rows.map((r) => mapCitation(r, refresh))
 }
 
+function loadWebReferences(messageId: string): WebReferenceDto[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT * FROM web_references WHERE message_id = ? ORDER BY sort_order ASC, created_at ASC`
+    )
+    .all(messageId) as WebRefRow[]
+  return rows.map((r) => ({
+    id: r.id,
+    messageId: r.message_id,
+    url: r.url,
+    title: r.title,
+    label: WEB_REFERENCE_LABEL,
+    sortOrder: r.sort_order
+  }))
+}
+
+function parseSelfExplainFeedback(raw: string | null): SelfExplainFeedbackDto | null {
+  if (!raw) return null
+  try {
+    const obj = JSON.parse(raw) as Partial<SelfExplainFeedbackDto>
+    if (!obj || typeof obj !== 'object') return null
+    const mapItems = (
+      list: unknown
+    ): { text: string; citationIds: string[] }[] => {
+      if (!Array.isArray(list)) return []
+      const out: { text: string; citationIds: string[] }[] = []
+      for (const item of list) {
+        if (!item || typeof item !== 'object') continue
+        const text = (item as { text?: unknown }).text
+        if (typeof text !== 'string' || !text.trim()) continue
+        const idsRaw =
+          (item as { citationIds?: unknown }).citationIds ??
+          (item as { citation_ids?: unknown }).citation_ids
+        const citationIds: string[] = []
+        if (Array.isArray(idsRaw)) {
+          for (const id of idsRaw) {
+            if (typeof id === 'string' && id.trim()) citationIds.push(id.trim())
+          }
+        }
+        out.push({ text: text.trim(), citationIds })
+      }
+      return out
+    }
+    const short =
+      obj.shortInput === true ||
+      (obj as { short_input?: unknown }).short_input === true
+    return {
+      covered: mapItems(obj.covered),
+      missing: mapItems(obj.missing),
+      confused: mapItems(obj.confused),
+      disclaimer: SELF_EXPLAIN_DISCLAIMER,
+      ...(short ? { shortInput: true } : {})
+    }
+  } catch {
+    return null
+  }
+}
+
+function serializeSelfExplainFeedback(fb: SelfExplainFeedbackDto): string {
+  return JSON.stringify({
+    covered: fb.covered.map((i) => ({ text: i.text, citation_ids: i.citationIds })),
+    missing: fb.missing.map((i) => ({ text: i.text, citation_ids: i.citationIds })),
+    confused: fb.confused.map((i) => ({ text: i.text, citation_ids: i.citationIds })),
+    disclaimer: SELF_EXPLAIN_DISCLAIMER,
+    ...(fb.shortInput ? { short_input: true } : {})
+  })
+}
+
 function mapMessage(row: MessageRow, refreshCitations: boolean): MessageDto {
+  const isAssistant = row.role === 'assistant'
   return {
     id: row.id,
     conversationId: row.conversation_id,
@@ -117,7 +206,10 @@ function mapMessage(row: MessageRow, refreshCitations: boolean): MessageDto {
     requestId: row.request_id,
     errorCode: row.error_code,
     retrievalExpanded: row.retrieval_expanded === 1,
-    citations: row.role === 'assistant' ? loadCitations(row.id, refreshCitations) : [],
+    skillSessionId: row.skill_session_id ?? null,
+    selfExplainFeedback: isAssistant ? parseSelfExplainFeedback(row.self_explain_feedback) : null,
+    citations: isAssistant ? loadCitations(row.id, refreshCitations) : [],
+    webReferences: isAssistant ? loadWebReferences(row.id) : [],
     createdAt: row.created_at,
     updatedAt: row.updated_at
   }
@@ -128,6 +220,7 @@ export function insertUserMessage(input: {
   content: string
   learningMode: LearningMode
   requestId: string
+  skillSessionId?: string | null
 }): MessageDto {
   const db = getDb()
   const exists = db
@@ -143,8 +236,17 @@ export function insertUserMessage(input: {
          id, conversation_id, role, content, learning_mode, result_type,
          request_id, error_code, retrieval_expanded, skill_session_id,
          self_explain_feedback, created_at, updated_at
-       ) VALUES (?, ?, 'user', ?, ?, NULL, ?, NULL, 0, NULL, NULL, ?, ?)`
-    ).run(id, input.conversationId, input.content, input.learningMode, input.requestId, ts, ts)
+       ) VALUES (?, ?, 'user', ?, ?, NULL, ?, NULL, 0, ?, NULL, ?, ?)`
+    ).run(
+      id,
+      input.conversationId,
+      input.content,
+      input.learningMode,
+      input.requestId,
+      input.skillSessionId ?? null,
+      ts,
+      ts
+    )
 
     if (!exists.title) {
       const title = input.content.trim().slice(0, 20)
@@ -172,12 +274,19 @@ export function insertAssistantMessage(input: {
   requestId: string
   errorCode?: string | null
   retrievalExpanded?: boolean
+  skillSessionId?: string | null
+  selfExplainFeedback?: SelfExplainFeedbackDto | null
   citations?: CitationInsert[]
+  webReferences?: WebReferenceInsert[]
 }): MessageDto {
   const db = getDb()
   const id = newId()
   const ts = nowIso()
   const citations = input.citations ?? []
+  const webReferences = input.webReferences ?? []
+  const feedbackJson = input.selfExplainFeedback
+    ? serializeSelfExplainFeedback(input.selfExplainFeedback)
+    : null
 
   db.transaction(() => {
     db.prepare(
@@ -185,7 +294,7 @@ export function insertAssistantMessage(input: {
          id, conversation_id, role, content, learning_mode, result_type,
          request_id, error_code, retrieval_expanded, skill_session_id,
          self_explain_feedback, created_at, updated_at
-       ) VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`
+       ) VALUES (?, ?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       id,
       input.conversationId,
@@ -195,6 +304,8 @@ export function insertAssistantMessage(input: {
       input.requestId,
       input.errorCode ?? null,
       input.retrievalExpanded ? 1 : 0,
+      input.skillSessionId ?? null,
+      feedbackJson,
       ts,
       ts
     )
@@ -223,11 +334,31 @@ export function insertAssistantMessage(input: {
       )
     }
 
+    const insertWeb = db.prepare(
+      `INSERT INTO web_references (id, message_id, url, title, sort_order, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+    for (const w of webReferences) {
+      insertWeb.run(newId(), id, w.url, w.title, w.sortOrder, ts)
+    }
+
     db.prepare(`UPDATE conversations SET updated_at = ? WHERE id = ?`).run(ts, input.conversationId)
   })()
 
   const row = db.prepare(`SELECT * FROM messages WHERE id = ?`).get(id) as MessageRow
   return mapMessage(row, false)
+}
+
+/** 本对话最近一条助手消息（按 created_at） */
+export function getLastAssistantMessage(conversationId: string): MessageDto | null {
+  const row = getDb()
+    .prepare(
+      `SELECT * FROM messages
+       WHERE conversation_id = ? AND role = 'assistant'
+       ORDER BY created_at DESC LIMIT 1`
+    )
+    .get(conversationId) as MessageRow | undefined
+  return row ? mapMessage(row, false) : null
 }
 
 export function listMessages(input: ConversationListMessagesInput): MessageDto[] {

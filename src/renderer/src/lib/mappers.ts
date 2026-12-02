@@ -4,8 +4,10 @@ import type {
   ConversationDto,
   ConversationScope,
   DocumentDto,
-  MessageDto
+  MessageDto,
+  WebReferenceDto
 } from '../../../shared/ipc'
+import { WEB_REFERENCE_LABEL } from '../../../shared/ipc'
 import type {
   ChapterNode,
   ChatMessage,
@@ -119,8 +121,18 @@ export function mapCitationDto(c: CitationDto): CiteItem {
   }
 }
 
+export function mapWebReferenceDto(w: WebReferenceDto): import('../mock/demoData').WebRefItem {
+  return {
+    id: w.id,
+    url: w.url,
+    title: w.title,
+    label: w.label || WEB_REFERENCE_LABEL
+  }
+}
+
 export function mapMessageDto(m: MessageDto): ChatMessage {
   const citations = m.citations.map(mapCitationDto)
+  const webReferences = (m.webReferences ?? []).map(mapWebReferenceDto)
   const sourceDocs = [
     ...new Set(m.citations.filter((c) => c.validity === 'valid').map((c) => c.documentFilename))
   ]
@@ -133,12 +145,17 @@ export function mapMessageDto(m: MessageDto): ChatMessage {
     content: m.content,
     status,
     resultType: m.resultType,
+    learningMode: m.learningMode,
+    skillSessionId: m.skillSessionId ?? null,
     requestId: m.requestId,
     errorCode: m.errorCode,
     retrievalExpanded: m.retrievalExpanded,
     hasCite: citations.length > 0,
+    hasWebRefs: webReferences.length > 0,
     sourceDocs,
-    citations
+    citations,
+    webReferences,
+    selfExplainFeedback: m.selfExplainFeedback ?? null
   }
 }
 

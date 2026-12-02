@@ -3,7 +3,13 @@
 import type { ConversationScope as IpcScope } from '../../../shared/ipc'
 
 export type { Audience } from '../lib/audience'
-export { AUDIENCE_OPTIONS, audienceLabel, defaultSkillForAudience } from '../lib/audience'
+export {
+  AUDIENCE_OPTIONS,
+  audienceLabel,
+  defaultSkillForAudience,
+  defaultSkillModeForAudience,
+  skillModeLabel
+} from '../lib/audience'
 
 export type ParseStatus =
   | 'queued'
@@ -37,6 +43,13 @@ export interface DocumentItem {
 /** UI 用 scope：IPC 形状 + 展示 label */
 export type ConversationScope = IpcScope & { label: string }
 
+export interface WebRefItem {
+  id: string
+  url: string
+  title: string | null
+  label: string
+}
+
 export interface ChatMessage {
   id: string
   role: 'user' | 'assistant' | 'system'
@@ -49,12 +62,17 @@ export interface ChatMessage {
     | 'stopped'
     | 'failed'
     | null
+  learningMode?: 'direct' | 'feynman' | 'simon' | 'review' | null
+  skillSessionId?: string | null
   requestId?: string | null
   errorCode?: string | null
   retrievalExpanded?: boolean
   hasCite?: boolean
+  hasWebRefs?: boolean
   sourceDocs?: string[]
   citations?: CiteItem[]
+  webReferences?: WebRefItem[]
+  selfExplainFeedback?: import('../../../shared/ipc').SelfExplainFeedbackDto | null
 }
 
 export interface Conversation {

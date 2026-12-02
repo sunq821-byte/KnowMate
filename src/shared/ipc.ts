@@ -240,6 +240,195 @@ export interface CitationDto {
   sortOrder: number
 }
 
+export const WEB_REFERENCE_LABEL = '网络来源，链接未核验' as const
+
+export interface WebReferenceDto {
+  id: string
+  messageId: string
+  url: string
+  title: string | null
+  label: typeof WEB_REFERENCE_LABEL
+  sortOrder: number
+}
+
+export type LearningSkillAction =
+  | 'continue'
+  | 'direct_answer'
+  | 'confirm_point'
+  | 'switch_skill'
+  | 'self_explain'
+
+/** 自述反馈一项；citationIds ⊆ 本轮检索命中的 chunk id */
+export interface SelfExplainFeedbackItem {
+  text: string
+  citationIds: string[]
+}
+
+export const SELF_EXPLAIN_DISCLAIMER =
+  '这不是标准化测评，也不能说明你已经掌握' as const
+
+export interface SelfExplainFeedbackDto {
+  covered: SelfExplainFeedbackItem[]
+  missing: SelfExplainFeedbackItem[]
+  confused: SelfExplainFeedbackItem[]
+  disclaimer: typeof SELF_EXPLAIN_DISCLAIMER
+  shortInput?: boolean
+}
+
+export type NeedReviewSourceType = 'self_explain' | 'feynman' | 'quiz' | 'other'
+
+export interface NeedReviewItemDto {
+  id: string
+  knowledgePoint: string
+  documentId: string | null
+  chapterId: string | null
+  conversationId: string | null
+  sourceType: NeedReviewSourceType
+  note: string | null
+  hitCount: number
+  lastAt: string
+  createdAt: string
+}
+
+export interface NeedReviewListInput {
+  includeRemoved?: boolean
+}
+
+export interface NeedReviewRemoveInput {
+  id: string
+}
+
+export interface NeedReviewStartReviewInput {
+  id: string
+  conversationId?: string
+}
+
+export interface NeedReviewApi {
+  list: (input?: NeedReviewListInput) => Promise<IpcResult<{ items: NeedReviewItemDto[] }>>
+  remove: (input: NeedReviewRemoveInput) => Promise<IpcResult<{ removedId: string }>>
+  startReview: (input: NeedReviewStartReviewInput) => Promise<IpcResult<LearningAskAccepted>>
+}
+
+/** 练习（IPC_API §8.7 / FR-QUIZ） */
+export type PracticeCount = 3 | 5 | 8
+export type PracticeSetStatus =
+  | 'generating'
+  | 'ready'
+  | 'in_progress'
+  | 'completed'
+  | 'failed'
+  | 'abandoned'
+export type PracticeQuestionType = 'single' | 'short'
+export type PracticeCheckStatus = 'shown' | 'discarded'
+export type PracticeAttemptResult = 'correct' | 'wrong' | 'received_feedback'
+
+export const PRACTICE_SOURCE_LABEL = '根据你的资料出题' as const
+
+export type PracticeAnswerPayload = { selectedIndex: number } | { text: string }
+
+export interface PracticeAttemptDto {
+  id: string
+  questionId: string
+  answer: PracticeAnswerPayload
+  result: PracticeAttemptResult
+  feedback: SelfExplainFeedbackDto | null
+  createdAt: string
+}
+
+export interface PracticeQuestionDto {
+  id: string
+  setId: string
+  sortOrder: number
+  stem: string
+  type: PracticeQuestionType
+  options: string[] | null
+  correctIndex: number | null
+  explanation: string | null
+  knowledgePoint: string | null
+  chunkId: string
+  documentId: string
+  pageStart: number | null
+  pageEnd: number | null
+  fileName: string
+  chapterTitle: string | null
+  sourceLabel: typeof PRACTICE_SOURCE_LABEL
+  checkStatus: PracticeCheckStatus
+  attempt: PracticeAttemptDto | null
+}
+
+export interface PracticeSetDto {
+  id: string
+  conversationId: string | null
+  documentId: string
+  chapterId: string | null
+  knowledgePoint: string | null
+  documentFileName: string | null
+  requestedCount: PracticeCount
+  actualCount: number
+  status: PracticeSetStatus
+  countNote: string | null
+  failReason: string | null
+  questions: PracticeQuestionDto[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface PracticeGenerateInput {
+  conversationId: string
+  count: PracticeCount
+  knowledgePoint?: string
+}
+
+export interface PracticeGetInput {
+  setId: string
+}
+
+export interface PracticeListInput {
+  conversationId?: string
+  limit?: number
+}
+
+export interface PracticeSubmitAnswerInput {
+  questionId: string
+  answer: PracticeAnswerPayload
+}
+
+export interface PracticeAbandonInput {
+  setId: string
+}
+
+export interface PracticeSubmitResult {
+  set: PracticeSetDto
+  question: PracticeQuestionDto
+  attempt: PracticeAttemptDto
+}
+
+export interface PracticeApi {
+  generate: (input: PracticeGenerateInput) => Promise<IpcResult<{ set: PracticeSetDto }>>
+  get: (input: PracticeGetInput) => Promise<IpcResult<{ set: PracticeSetDto }>>
+  list: (input?: PracticeListInput) => Promise<IpcResult<{ sets: PracticeSetDto[] }>>
+  submitAnswer: (input: PracticeSubmitAnswerInput) => Promise<IpcResult<PracticeSubmitResult>>
+  abandon: (input: PracticeAbandonInput) => Promise<IpcResult<{ set: PracticeSetDto }>>
+}
+
+export interface SkillSessionItemDto {
+  id: string
+  sortOrder: number
+  title: string
+  sourceType: 'material' | 'ai_organized'
+  itemStatus: 'pending' | 'active' | 'recalled' | 'skipped'
+}
+
+export interface SkillSessionSummaryDto {
+  id: string
+  skill: 'feynman' | 'simon' | 'review'
+  status: 'active' | 'completed' | 'abandoned' | 'switched'
+  currentStep: string
+  knowledgePoint: string | null
+  usedAudienceDefault: boolean
+  items: SkillSessionItemDto[]
+}
+
 export interface MessageDto {
   id: string
   conversationId: string
@@ -250,7 +439,10 @@ export interface MessageDto {
   requestId: string | null
   errorCode: string | null
   retrievalExpanded: boolean
+  skillSessionId: string | null
+  selfExplainFeedback: SelfExplainFeedbackDto | null
   citations: CitationDto[]
+  webReferences: WebReferenceDto[]
   createdAt: string
   updatedAt: string
 }
@@ -258,7 +450,14 @@ export interface MessageDto {
 export interface LearningAskInput {
   conversationId: string
   content: string
-  learningMode: 'direct'
+  /** 省略 = 按生效人群默认；人群默认永不自动选 review */
+  learningMode?: 'direct' | 'feynman' | 'simon' | 'review'
+  skillAction?: LearningSkillAction
+  /** 回顾入口：显式知识点 */
+  knowledgePoint?: string
+  documentId?: string
+  chapterId?: string
+  needReviewId?: string
 }
 
 export interface LearningAskAccepted {
@@ -279,6 +478,7 @@ export interface LearningProgressEvent {
   resultType?: MessageResultType
   errorCode?: string
   messageText?: string
+  skillSession?: SkillSessionSummaryDto
 }
 
 export interface ConversationListMessagesInput {
@@ -358,4 +558,9 @@ export interface KnowmateApi {
   settings: SettingsApi
   learning: LearningApi
   citation: CitationApi
+  needReview: NeedReviewApi
+  practice: PracticeApi
+  shell: {
+    openExternal: (input: OpenExternalInput) => Promise<IpcResult<{ opened: true }>>
+  }
 }

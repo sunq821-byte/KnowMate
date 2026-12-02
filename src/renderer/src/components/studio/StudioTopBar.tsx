@@ -1,6 +1,6 @@
 import { MenuUnfoldOutlined } from '@ant-design/icons'
 import { Button, Typography } from 'antd'
-import { audienceLabel, defaultSkillForAudience } from '../../mock/demoData'
+import { audienceLabel, defaultSkillModeForAudience, skillModeLabel } from '../../mock/demoData'
 import { displayConversationTitle } from '../../lib/mappers'
 import { usePrototype } from '../../state/PrototypeStore'
 
@@ -11,10 +11,11 @@ export function StudioTopBar(): React.JSX.Element {
     centerMode,
     currentConversation,
     effectiveAudience,
+    selectedSkillMode,
     pingOk
   } = usePrototype()
 
-  const method = defaultSkillForAudience(effectiveAudience)
+  const method = skillModeLabel(selectedSkillMode ?? defaultSkillModeForAudience(effectiveAudience))
   const scopeLabelText = currentConversation?.scope.label ?? '全库'
   const audienceText = audienceLabel(effectiveAudience)
   const showLearningChrome =

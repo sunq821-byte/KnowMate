@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type {
   ChapterListInput,
   CitationGetInput,
+  OpenExternalInput,
   ConversationCreateInput,
   ConversationListMessagesInput,
   ConversationOpenInput,
@@ -20,7 +21,15 @@ import type {
   LearningAskInput,
   LearningCancelInput,
   LearningProgressEvent,
+  NeedReviewListInput,
+  NeedReviewRemoveInput,
+  NeedReviewStartReviewInput,
   ParseProgressEvent,
+  PracticeAbandonInput,
+  PracticeGenerateInput,
+  PracticeGetInput,
+  PracticeListInput,
+  PracticeSubmitAnswerInput,
   RetrievalSearchInput,
   SetDefaultAudienceInput,
   SettingsSaveInput
@@ -114,6 +123,30 @@ const knowmate: KnowmateApi = {
 
   citation: {
     get: (input: CitationGetInput) => ipcRenderer.invoke('knowmate:citation:get', input)
+  },
+
+  needReview: {
+    list: (input?: NeedReviewListInput) => ipcRenderer.invoke('knowmate:needReview:list', input),
+    remove: (input: NeedReviewRemoveInput) =>
+      ipcRenderer.invoke('knowmate:needReview:remove', input),
+    startReview: (input: NeedReviewStartReviewInput) =>
+      ipcRenderer.invoke('knowmate:needReview:startReview', input)
+  },
+
+  practice: {
+    generate: (input: PracticeGenerateInput) =>
+      ipcRenderer.invoke('knowmate:practice:generate', input),
+    get: (input: PracticeGetInput) => ipcRenderer.invoke('knowmate:practice:get', input),
+    list: (input?: PracticeListInput) => ipcRenderer.invoke('knowmate:practice:list', input),
+    submitAnswer: (input: PracticeSubmitAnswerInput) =>
+      ipcRenderer.invoke('knowmate:practice:submitAnswer', input),
+    abandon: (input: PracticeAbandonInput) =>
+      ipcRenderer.invoke('knowmate:practice:abandon', input)
+  },
+
+  shell: {
+    openExternal: (input: OpenExternalInput) =>
+      ipcRenderer.invoke('knowmate:shell:openExternal', input)
   }
 }
 

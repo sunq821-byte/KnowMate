@@ -9,10 +9,10 @@
 | 对应需求 | [PRD.md](./PRD.md) 1.6 |
 | 文档状态 | 已确认（P0：阶段 1 类型级契约；2026-11-18 废弃工作区通道） |
 | 编写日期 | 2026-11-16 |
-| 最近更新 | 2026-11-30（阶段 2 切片 2 前置：流式方案 B + learning / messages 类型契约） |
+| 最近更新 | 2026-12-02（阶段 3 第三刀：`learningMode:'review'` + `needReview:startReview`） |
 
 无业务 REST。Main ↔ Preload ↔ Renderer 的 IPC 即接口边界。  
-**仓库现状：** 共享类型在 `src/shared/ipc.ts`；Preload 暴露 `window.knowmate`。切片 5 已接通 `retrieval:search` / `integrityCheck` 与 `chunks_fts` 双写。阶段 2 切片 1 已接通 `settings:get/save/test/deleteKey`（`wipeAll` 未实现）。阶段 2 直接解答已接通：`learning:ask/cancel/progress`、`conversation:listMessages`、`citation:get`；DB `user_version=3`（messages/citations）。**未实现** `general_knowledge` / `web_references` / `shell.openExternal` / 费曼西蒙。Renderer 不得再实现 `workspace.*`。置顶未纳入。
+**仓库现状：** 共享类型在 `src/shared/ipc.ts`；Preload 暴露 `window.knowmate`。阶段 2～3 第二刀已接通至练习（`user_version=7`）。阶段 3 第三刀：**回顾 FR-SKILL-005**（`learningMode:'review'`，不升 version）。**未实现** `wipeAll`、置顶。Renderer 不得再实现 `workspace.*`。
 
 **已废弃，禁止再实现：** `knowmate:workspace:*`、`knowmate:app:getLastWorkspace`、`workspace:setAudience`。知识库导入不接收 `workspaceId`。人群改由 `app.setDefaultAudience` 与 `conversation.setAudience`。
 
@@ -115,10 +115,11 @@ interface KnowmateApi {
   /** 阶段 2：按对话拉取已落库消息（含引用快照） */
   // conversation 上扩展 listMessages，见 §8.3；勿把 messages 塞进 open 的 ConversationDto
   citation?: CitationApi;
-  /**
-   * `shell.openExternal`：归属「资料不足 + AI 说明」切片（TC-CITE-07），
-   * 直接解答切片不实现。类型仍见 §7.2。
-   */
+  /** 阶段 3：需要再看（见 §8.6） */
+  needReview?: NeedReviewApi;
+  /** 阶段 3 第二刀：练习（见 §8.7） */
+  practice?: PracticeApi;
+  /** 外链：仅 http/https；见 §7.2（AI 说明切片实现） */
   shell?: {
     openExternal: (input: OpenExternalInput) => Promise<IpcResult<{ opened: true }>>;
   };
@@ -636,17 +637,17 @@ PRD：AI 说明中的链接用默认浏览器打开。
 > 不采用方案 A（invoke 返回最终结果 + event 增量）。  
 > 理由与后果见 [ADR-20261130-learning-stream.md](./adr/ADR-20261130-learning-stream.md)。对齐 PRD §10.4：停止后不把半截输出落成成功回答。
 
-阶段 3 仍仅清单：`practice:*`、`record:*`、费曼/西蒙会话表。不要在阶段 2 恢复 `workspace.*`。
+阶段 3 第三刀接通 `learningMode:'review'`（§8.4.5）与 `needReview:startReview`。仍未实现：`record:*` 完整仪表、wipeAll、置顶。不要恢复 `workspace.*`。
 
 ### 8.1 流式协议（方案 B）
 
 ```text
 Renderer: learning.subscribe(handler)
-       → learning.ask({ conversationId, content, learningMode:'direct' })
-Main:    校验 → 落库 user 消息 → 返回 { requestId, userMessage }
+       → learning.ask({ conversationId, content, learningMode?, skillAction? })
+Main:    校验 → 解析生效 mode / action → 落库 user 消息 → 返回 { requestId, userMessage }
        → 检索 / 调模型（stream）期间多次 webContents.send progress
             kind: 'started' | 'delta' | 'final'
-       → 仅在 final 时落库 assistant（及 citations）
+       → 仅在 final 时落库 assistant（及 citations）；可附 skillSession 摘要
 Renderer: 收到 final 后以 DB/事件载荷为准刷新；丢弃未完成的 delta 占位
 ```
 
@@ -711,17 +712,76 @@ interface CitationDto {
   sortOrder: number;
 }
 
+interface WebReferenceDto {
+  id: string;
+  messageId: string;
+  url: string;                   // 已校验的 http: 或 https:
+  title: string | null;
+  /** 固定展示：「网络来源，链接未核验」——由 UI 使用，不入库 */
+  label: '网络来源，链接未核验';
+  sortOrder: number;
+}
+
+/** 技能动作：由 Renderer 按钮或 Main 对 content 的启发式补全；二者冲突时以显式字段为准 */
+type LearningSkillAction =
+  | 'continue'       // 按当前技能下一步（默认）
+  | 'direct_answer'  // 「直接看答案」/「直接告诉我」/「一次讲完」→ 完整讲解+来源，结束等待复述/拆点
+  | 'confirm_point'  // 西蒙：确认当前点，进入下一点
+  | 'switch_skill'   // 顶栏点选切换；须配合 learningMode=feynman|simon|review
+  | 'self_explain';   // 独立「用自己的话解释」；须配合 learningMode='direct'（或省略且不进技能）
+
+/** 自述反馈一项；citation_ids ⊆ 本轮检索命中，未知 id 已丢弃 */
+interface SelfExplainFeedbackItem {
+  text: string;
+  citationIds: string[];
+}
+
+/**
+ * 对照反馈结构（落库 messages.self_explain_feedback；见 DATABASE §9.4.1）。
+ * disclaimer 固定文案；禁止掌握百分比；禁止只回正确/不正确。
+ */
+interface SelfExplainFeedbackDto {
+  covered: SelfExplainFeedbackItem[];
+  missing: SelfExplainFeedbackItem[];
+  confused: SelfExplainFeedbackItem[];
+  disclaimer: '这不是标准化测评，也不能说明你已经掌握';
+  /** trim 后少于 20 字（常量待验证）时为 true */
+  shortInput?: boolean;
+}
+
+interface SkillSessionItemDto {
+  id: string;
+  sortOrder: number;
+  title: string;
+  sourceType: 'material' | 'ai_organized';
+  itemStatus: 'pending' | 'active' | 'recalled' | 'skipped';
+}
+
+interface SkillSessionSummaryDto {
+  id: string;
+  skill: 'feynman' | 'simon' | 'review';
+  status: 'active' | 'completed' | 'abandoned' | 'switched';
+  currentStep: string;
+  knowledgePoint: string | null;
+  usedAudienceDefault: boolean;
+  items: SkillSessionItemDto[];  // 西蒙列表；费曼卡壳 / 回顾摘要项也可出现
+}
+
 interface MessageDto {
   id: string;
   conversationId: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
-  learningMode: LearningMode | null;  // user 提问时可记；assistant 与本轮一致；直接解答 = 'direct'
+  learningMode: LearningMode | null;  // 含 review
   resultType: MessageResultType | null; // 仅 assistant；user/system 为 null
   requestId: string | null;
   errorCode: string | null;
   retrievalExpanded: boolean;    // 本轮是否发生过一次范围内扩大
-  citations: CitationDto[];      // user 恒为 []；insufficient/stopped 一般为 []
+  skillSessionId: string | null; // 关联 skill_sessions；直接解答常为 null
+  /** 仅助手成功对照反馈；检索空/失败为 null */
+  selfExplainFeedback: SelfExplainFeedbackDto | null;
+  citations: CitationDto[];      // user 恒为 []；insufficient/stopped/general_knowledge 为 []
+  webReferences: WebReferenceDto[]; // 仅 general_knowledge 可非空；其余恒 []
   createdAt: string;
   updatedAt: string;
 }
@@ -729,8 +789,38 @@ interface MessageDto {
 interface LearningAskInput {
   conversationId: string;
   content: string;                 // 去首尾空白后非空
-  /** 下一实现切片只允许 'direct'；其他模式后续切片再开放 */
-  learningMode: 'direct';
+  /**
+   * 省略 = 按生效人群默认（student/exam→feynman，self/professional→simon），
+   * 且须在首条技能回复说明「未指定方法故用默认」（TC-MAIN-07）。
+   * 用户短句含「用费曼/西蒙」或「复习|回顾」或按钮显式传入则覆盖人群默认。
+   * 允许：'direct' | 'feynman' | 'simon' | 'review'。人群默认 **永不** 自动选 review。
+   * 独立复述：建议显式 learningMode:'direct' + skillAction:'self_explain'。
+   */
+  learningMode?: 'direct' | 'feynman' | 'simon' | 'review';
+  /**
+   * 写死约定（禁止前后端各猜）：
+   * - 省略时 Main 先看 content 启发式，再默认 'continue'
+   * - 启发式：含「直接告诉我|直接看答案|一次讲完」→ direct_answer；
+   *   西蒙场景含「这个点先到这里|下一个点|下一点」→ confirm_point
+   * - 顶栏「直接看答案」必须传 skillAction:'direct_answer'
+   * - 顶栏点选费曼/西蒙/回顾：learningMode 对应值 + skillAction:'switch_skill'
+   * - 「用自己的话解释」：learningMode:'direct' + skillAction:'self_explain'
+   * - 费曼 await_retell / 回顾 replay 下用户 continue → 自述反馈引擎
+   */
+  skillAction?: LearningSkillAction;
+  /** 回顾入口：显式知识点（优先于从 content 截取） */
+  knowledgePoint?: string;
+  /** 回顾入口：可选，收窄对话 scope 到该资料/章节（FR-SKILL-005 验收 4） */
+  documentId?: string;
+  chapterId?: string;
+  /** 从需要再看启动时传入条目 id；Main 读取 kp/document/chapter */
+  needReviewId?: string;
+}
+
+interface NeedReviewStartReviewInput {
+  id: string;
+  /** 省略则新建对话或使用 last_conversation */
+  conversationId?: string;
 }
 
 interface LearningAskAccepted {
@@ -754,6 +844,8 @@ interface LearningProgressEvent {
   errorCode?: string;
   /** 面向用户的短句；禁止密钥与 Authorization */
   messageText?: string;
+  /** final 时可选：当前技能会话摘要（步骤、知识点列表）；无技能则为省略 */
+  skillSession?: SkillSessionSummaryDto;
 }
 
 interface ConversationListMessagesInput {
@@ -777,46 +869,266 @@ interface CitationApi {
   /** 按消息拉取引用（打开右栏刷新 validity 时用；listMessages 已内嵌一份） */
   get: (input: CitationGetInput) => Promise<IpcResult<{ citations: CitationDto[] }>>;
 }
+
+type NeedReviewSourceType = 'self_explain' | 'feynman' | 'quiz' | 'other';
+
+interface NeedReviewItemDto {
+  id: string;
+  knowledgePoint: string;
+  documentId: string | null;
+  chapterId: string | null;
+  conversationId: string | null;
+  sourceType: NeedReviewSourceType;
+  note: string | null;
+  hitCount: number;
+  lastAt: string;
+  createdAt: string;
+}
+
+interface NeedReviewListInput {
+  /** 默认只返回 removed_at IS NULL；true 时含已软删（本轮可不实现） */
+  includeRemoved?: boolean;
+}
+
+interface NeedReviewRemoveInput {
+  id: string;
+}
+
+interface NeedReviewApi {
+  list: (input?: NeedReviewListInput) => Promise<IpcResult<{ items: NeedReviewItemDto[] }>>;
+  /** 软删：写 removed_at；不改写历史 messages */
+  remove: (input: NeedReviewRemoveInput) => Promise<IpcResult<{ removedId: string }>>;
+}
 ```
 
 ### 8.3 通道表
 
 | Channel | 方向 | 说明 | PRD |
 |---------|------|------|-----|
-| `knowmate:learning:ask` | invoke | 校验模型与参数 → 落库 user → 启动直接解答流水线；**立即**返回 `requestId` | FR-CHAT-001/005 |
+| `knowmate:learning:ask` | invoke | 校验模型与参数 → 落库 user → 启动学习流水线；**立即**返回 `requestId` | FR-CHAT-001/005、FR-UND-001 |
 | `knowmate:learning:cancel` | invoke | 停止指定 `requestId` | §10.4 停止生成 |
 | `knowmate:learning:progress` | event | `started` / `delta` / `final` | 流式展示 |
-| `knowmate:conversation:listMessages` | invoke | 打开对话后拉历史；含 `citations` 快照 | FR-CHAT-006、FR-REC |
+| `knowmate:conversation:listMessages` | invoke | 打开对话后拉历史；含 `citations` / `selfExplainFeedback` 快照 | FR-CHAT-006、FR-REC |
 | `knowmate:citation:get` | invoke | 单条消息的引用列表（可重算 validity） | FR-CHAT-004、TC-CITE |
+| `knowmate:needReview:list` | invoke | 需要再看列表；默认 `removed_at IS NULL` | FR-REC-002 |
+| `knowmate:needReview:remove` | invoke | 软删一条需要再看 | FR-REC-002 |
+| `knowmate:shell:openExternal` | invoke | 仅 http/https；见 §7.2 | FR-IDX-003、TC-CITE-07 |
 
-`shell:openExternal`：类型见 §7.2；**实现归属「资料不足 + AI 说明」切片**，直接解答切片不接线。
-
-### 8.4 `learning:ask` 校验与分支（直接解答）
+### 8.4 `learning:ask` 校验与分支
 
 Main 在启动模型前必须完成：
 
 1. `conversationId` 存在。  
-2. `content` 非空。  
-3. `learningMode === 'direct'`（本切片）。  
+2. `content` 非空（`switch_skill` 允许短占位，如「用费曼学习法」）。  
+3. **解析生效 `learningMode`**（见下；含 `review`）。  
 4. **模型已配置**（`isModelConfigured`）：否则 `E_MODEL_NOT_CONFIGURED`，不落库。  
 5. 无进行中的同对话请求。  
-6. 范围可学习性：  
-   - `library` 且知识库没有任何 `ready`/`partial` → 落库 user + assistant `failed`（说明先导入），**不调模型**。  
-   - 指定资料/章节但目标不可学习（解析中/失败/无文本/已删）→ `E_SCOPE_UNAVAILABLE` 路径，assistant `failed`，不调模型。  
-7. 检索（`RetrievalService`，沿用对话 scope；最多扩大一次并置 `retrievalExpanded`）。  
-8. 命中 → 调模型（上下文仅 TopK 片段，禁止整本 PDF）→ 校验 `citation_ids` ⊆ 本轮片段（PRD 11.4）→ 落库 `answered` + citations。  
-9. 无命中 → `insufficient`，citations 空；**本切片不实现**「用一般知识说说」/`general_knowledge`/`web_references`。
 
-### 8.5 下一实现切片边界（给执行 Prompt）
+#### 8.4.0 生效 mode / skillAction 解析（写死）
+
+| 优先级 | 规则 |
+|--------|------|
+| 1 | 显式 `learningMode` 为 `direct` / `feynman` / `simon` / `review` → 采用 |
+| 2 | `content` 含「用费曼…」且无更强西蒙 → `feynman`；含「用西蒙…」→ `simon`（**压过**「复习|回顾」） |
+| 3 | 无费曼/西蒙点名，且 `content` 含「复习|回顾」→ `review`（`usedAudienceDefault=false`） |
+| 4 | 省略且无短句指定 → 人群默认：`student`/`exam`→`feynman`；`self`/`professional`→`simon`；**永不**默认 review |
+| 5 | 显式 `skillAction` 优先；否则 content 启发式；再否则 `continue` |
+| 6 | 「用费曼…直接告诉我」→ mode=`feynman` + `direct_answer`（TC-MAIN-07） |
+
+顶栏/点选：费曼/西蒙/回顾传 `learningMode` + `skillAction:'switch_skill'`；「直接看答案」传当前生效技能 mode（或 `direct`）+ `direct_answer`。
+
+**分支选择：**
+
+| 条件 | 分支 |
+|------|------|
+| 最近助手为 `insufficient` 且一般知识意图（方案 A） | **AI 说明**；见 §8.4.1 |
+| `skillAction='self_explain'` | **自述反馈引擎**；见 §8.4.3 |
+| 费曼 `await_retell`/`feedback` 且 `continue` | 自述反馈引擎 |
+| 生效 mode=`review` | **回顾编排**；见 §8.4.5 / AI_DESIGN §5.3 |
+| 生效 mode=`direct`，或 `direct_answer` 且无活跃技能需打断 | **直接解答** |
+| 生效 mode=`feynman`/`simon` | **技能编排** |
+| `direct_answer` 且活跃费曼/西蒙/回顾会话 | 资料仍在则完整讲解；回顾 `source_gone` 则不新编讲解 |
+
+「明确要求一般知识」意图不变：正文含如「用一般知识说说」「一般知识」「结合网络」「不查教材」等；**未**匹配则不得自动联网。
+
+#### 8.4.1 AI 说明分支
+
+1. 组装专用 Prompt（AI_DESIGN §7）；模型输出 JSON：`{"explanation": string, "web_links": [{"url": string, "title"?: string}]}`。  
+2. 只保留可解析的 `http:` / `https:` URL；丢弃其余。  
+3. **≥1 条有效链接**：落库 `result_type=general_knowledge`，`citations=[]`，`web_references` 写入链接；`content` 为说明正文（UI 标题固定「AI 说明，不是教材原文」）。  
+4. **0 条有效链接**：不落 `general_knowledge`；落库 `failed`，文案「这次没有拿到网页参考，因此不展示一般知识回答」；`web_references` 空。  
+5. 流式仍为方案 B；取消 → `stopped`。禁止教材页码、禁止「已核验的网络内容」。
+
+#### 8.4.2 技能分支要点
+
+- 无范围/解析中/未配置：与直接解答相同，**不**启动技能会话。  
+- 检索空：`insufficient`；费曼 **不**进入复述评价；西蒙拆分失败 **不**展示空白列表。  
+- `listMessages`：每条 `MessageDto.skillSessionId`；**不**强制每条内嵌完整 `skillSession`（避免膨胀）。UI 需要列表时：以 progress `final.skillSession` 为准，或后续可加轻量查询（本轮不做新通道）。  
+- **不**新增 `MessageResultType` 枚举值；技能进度用 `skill_sessions.current_step` + 可选 `skillSession` 摘要表达。  
+- **不**新增独立 IPC 事件通道；逐步技能复用 `learning:progress`。
+
+#### 8.4.3 自述反馈引擎（FR-UND-001）
+
+输入：用户自述、对话 scope、可选知识点。流式仍方案 B。Prompt：`src/main/ai/prompts/selfExplain.ts`。
+
+1. 检索相关片段。检索空 → `result_type='insufficient'`，说明资料不足无法对照；**不**写 `selfExplainFeedback`；**不**评价对错。  
+2. 有命中 → 组装 prompt → 流式生成 → 解析分类 JSON → **引用校验**：`citation_ids` ⊆ 本轮命中；未知 id 丢弃；某类因此空了就空着，禁止伪造。  
+3. 成功：`result_type='answered'` + `selfExplainFeedback`（含固定 `disclaimer`）+ 合并后的合法 `citations`。  
+4. `shortInput`：`trim` 后少于 **20** 字（常量**待验证**）仍给反馈，并声明依据不足。  
+5. 模型失败：保留 user 原文；助手 `failed`；允许重试；不写假反馈。  
+6. 若 `missing`/`confused` 校验后仍有可定位项 → upsert `need_review`（DATABASE §9.4.2）。费曼路径可同时写 `skill_session_items`。  
+7. 禁止整本 PDF；密钥规则同前。UI 禁止掌握百分比；禁止只回「正确/不正确」。
+
+#### 8.4.4 `knowledge_point` upsert 优先级
+
+写入 `need_review` 时（与 DATABASE §9.4.2 一致）：
+
+1. 顶栏/会话已有知识点  
+2. 当前 scope 章节标题  
+3. 截断后的用户自述前 N=40 字  
+4. 仍空 → `"（未命名知识点）"`
+
+### 8.5 已完成边界（阶段 3 第一刀：复述反馈）
+
+| 做 | 不做（当时） |
+|----|------|
+| `user_version=6`：`need_review`；`self_explain_feedback` 语义 | FR-QUIZ（现由 §8.7 承接）、回顾真逻辑、`wipeAll`、置顶 |
+| `skillAction:'self_explain'`；费曼 `await_retell` 共用引擎 | 改流式方案 B |
+| `needReview:list` / `remove`（软删） | 掌握度 / next_review_at |
+
+### 8.6 `needReview:*`
+
+| 规则 | 说明 |
+|------|------|
+| `list` | 默认 `WHERE removed_at IS NULL`，按 `last_at DESC` |
+| `remove` | 只写 `removed_at=now`；幂等；不改 messages |
+| `startReview` | 薄封装（FR-REC-003）：读条目 → 校验 → 可选收窄对话 scope → 内部 `learning:ask`（`learningMode:'review'` + `switch_skill` + `needReviewId`/`knowledgePoint`）→ 返回与 `learning:ask` 相同的 `LearningAskAccepted` |
+| 空列表 | 「还没有需要再看的点」 |
+
+```ts
+// knowmate:needReview:startReview
+NeedReviewApi.startReview: (input: NeedReviewStartReviewInput) => Promise<IpcResult<LearningAskAccepted>>
+```
+
+### 8.4.5 回顾分支（FR-SKILL-005）
+
+1. 解析知识点：`needReviewId` 行 → `knowledgePoint` 字段 → content 去「复习/回顾」后截取 → 否则请用户说出要点（不建空回顾）。  
+2. 若带 `documentId`/`chapterId`（或从 need_review 行）：`setConversationScope` 收窄到该资料/章。  
+3. 建/续 `skill_sessions`（`skill='review'`）；旧费曼/西蒙 `switched`。  
+4. 按 AI_DESIGN §5.3 走 gather→replay→optional_quiz→completed；`source_gone` 不调检索讲解、不走 AI 说明。  
+5. 可选新题复用 Practice + FR-QUIZ-003；失败保留回顾正文。  
+6. 流式仍方案 B；Prompt 用户不可见。
+
+### 8.7 `practice:*`（阶段 3 第二刀；FR-QUIZ）
+
+**生成模式（已选定）：同步 invoke。**  
+`practice:generate` 在 Main 内完成检索 → 选主文档 → 调模型出题 → FR-QUIZ-003 检查 → 落库后，**一次返回**完整 `PracticeSetDto`（含 `shown` 题）。不新增 progress 事件通道；出题 Prompt **不对 Renderer / UI 暴露**。耗时可阻塞 invoke（与设置页 test 类似量级可接受）；超时走模型超时错误 → `status='failed'`。
+
+#### 8.7.1 类型
+
+```ts
+export type PracticeCount = 3 | 5 | 8
+export type PracticeSetStatus =
+  | 'generating' | 'ready' | 'in_progress' | 'completed' | 'failed' | 'abandoned'
+export type PracticeQuestionType = 'single' | 'short'
+export type PracticeCheckStatus = 'shown' | 'discarded'
+export type PracticeAttemptResult = 'correct' | 'wrong' | 'received_feedback'
+
+export const PRACTICE_SOURCE_LABEL = '根据你的资料出题' as const
+
+export interface PracticeQuestionDto {
+  id: string
+  setId: string
+  sortOrder: number
+  stem: string
+  type: PracticeQuestionType
+  options: string[] | null          // single: 长度 4；short: null
+  correctIndex: number | null       // 仅答后或本地判分需要时对 Renderer 可见；未作答前仍可下发（V1.0 接受）
+  explanation: string | null
+  knowledgePoint: string | null
+  chunkId: string
+  documentId: string
+  pageStart: number | null
+  pageEnd: number | null
+  fileName: string
+  chapterTitle: string | null
+  sourceLabel: typeof PRACTICE_SOURCE_LABEL
+  checkStatus: PracticeCheckStatus
+  attempt: PracticeAttemptDto | null
+}
+
+export interface PracticeAttemptDto {
+  id: string
+  questionId: string
+  answer: { selectedIndex: number } | { text: string }
+  result: PracticeAttemptResult
+  feedback: SelfExplainFeedbackDto | null  // 简答；单选通常 null
+  createdAt: string
+}
+
+export interface PracticeSetDto {
+  id: string
+  conversationId: string | null
+  documentId: string
+  chapterId: string | null
+  knowledgePoint: string | null
+  documentFileName: string | null
+  requestedCount: PracticeCount
+  actualCount: number
+  status: PracticeSetStatus
+  countNote: string | null
+  failReason: string | null
+  questions: PracticeQuestionDto[]  // get/generate：默认仅 shown；list 摘要可不带题
+  createdAt: string
+  updatedAt: string
+}
+
+export interface PracticeGenerateInput {
+  conversationId: string
+  count: PracticeCount              // 默认由 UI 传 5
+  knowledgePoint?: string
+}
+
+export interface PracticeGetInput { setId: string }
+export interface PracticeListInput { conversationId?: string; limit?: number }
+export interface PracticeSubmitAnswerInput {
+  questionId: string
+  answer: { selectedIndex: number } | { text: string }
+}
+export interface PracticeAbandonInput { setId: string }
+```
+
+#### 8.7.2 通道
+
+| Channel | 类型 | 说明 |
+|---------|------|------|
+| `knowmate:practice:generate` | invoke | 同步生成；成功返回 `{ set: PracticeSetDto }`。`actualCount=0` → `status=failed`，UI 不进作答。部分通过时 `countNote` 必填 |
+| `knowmate:practice:get` | invoke | `{ set }`；含 shown 题与已有 attempts；用于续作 |
+| `knowmate:practice:list` | invoke | `{ sets: PracticeSetDto[] }`；摘要级（`questions` 可空数组） |
+| `knowmate:practice:submitAnswer` | invoke | 判分/反馈 + 落库 attempt；返回 `{ set, question, attempt }`。单选本地对错；简答走自述对照引擎，`result='received_feedback'`，**无正确率 %** |
+| `knowmate:practice:abandon` | invoke | 可选；`status='abandoned'` |
+
+#### 8.7.3 业务规则（IPC 侧）
+
+| 项 | 约定 |
+|----|------|
+| 单文档 | 见 DATABASE §9.2.1；返回的 `documentId` / 题内快照一致 |
+| 标签 | 每道 shown 题 `sourceLabel` 固定「根据你的资料出题」 |
+| 禁止文案 | 不得出现网络链接、「AI 出题」、「已核验的网络内容」、「教材原题」；结束页不用「成绩单」 |
+| 错题 | 单选 wrong / 简答有遗漏 → `need_review` upsert（`source_type='quiz'`） |
+| 重学入口 | Renderer 可打开该知识点对话或带 scope 的新 ask；回顾技能真逻辑标「后续接入」（TC-QUIZ-06 占位） |
+| 密钥 / Prompt | 与 learning 相同；错误与事件载荷禁止 API Key 与系统提示全文 |
+| 并发 | 同一对话同时只允许一个 `generating`；重复 generate → `E_VALIDATION` |
+
+#### 8.7.4 本切片边界（阶段 3 第二刀）
 
 | 做 | 不做 |
 |----|------|
-| `user_version=3` 迁移：`messages` + `citations` | `web_references`、技能表、`self_explain_feedback` 写入 |
-| `learning:ask/cancel/subscribe`、`listMessages`、`citation:get` | 费曼 / 西蒙 / 回顾、练习、`wipeAll`、置顶 |
-| UI：发送、流式占位、停止、来源右栏（教材快照） | AI 说明、网页链接、`shell.openExternal` |
-| 未配置 / 无资料 / 解析中 / 检索空 对齐 PRD | 改阶段 1 已有 conversation 壳层语义 |
+| `user_version=7` 练习三表；`practice:*` | 回顾技能真逻辑、wipeAll、置顶 |
+| 同步 generate；基础检查；逐题作答；结束摘要 | P1 网络题 / 自动改写；流式出题事件 |
+| 错题 → need_review quiz；记录列表可打开练习 | 改 need_review 语义与自述冲突 |
 
-验收应对：TC-MAIN-02、TC-MAIN-08（部分）、TC-EX-08/09/10、TC-CITE-01～06（07 留给 AI 说明切片）。详见 ROADMAP / TESTING。
+验收：TC-QUIZ-01～05、08；TC-MAIN-05；TC-QUIZ-06 占位；回归 self-explain / stage2 / learning / settings / stage1。
 
 ---
 
@@ -830,8 +1142,10 @@ Main 在启动模型前必须完成：
 | IndexService | （无直接业务 IPC；由解析发布/删除路径同事务触发；回填在 migrate） |
 | RetrievalService | retrieval:search、retrieval:integrityCheck；学习流水线内部调用 |
 | SettingsService | settings:* 、app:getDefaultAudience / setDefaultAudience |
-| LearningOrchestrator | **learning:ask / cancel + learning:progress**（阶段 2 实现） |
-| ModelClient | 无直接业务 IPC；供 settings.test 与 LearningOrchestrator |
+| LearningOrchestrator | **learning:ask / cancel + learning:progress**；自述反馈引擎 |
+| PracticeService | **practice:generate / get / list / submitAnswer / abandon** |
+| NeedReviewService | **needReview:list / remove** |
+| ModelClient | 无直接业务 IPC；供 settings.test、LearningOrchestrator、PracticeService |
 | （引用） | citation:get；落库由 LearningOrchestrator 写 citations 表 |
 
 没有 WorkspaceService。
@@ -859,3 +1173,8 @@ Main 在启动模型前必须完成：
 | 0.6 | 2026-11-30 | 阶段 2 切片 1：§7.1 记录 settings get/save/test/deleteKey 的实现语义与错误码映射；`wipeAll` 仍未实现。无新通道、无类型变更 |
 | 0.7 | 2026-11-30 | 阶段 2 切片 2 前置：§8 流式选定方案 B；learning / listMessages / citation 类型契约；ADR-20261130；实现尚未开始 |
 | 0.8 | 2026-11-30 | 直接解答已接通 learning / listMessages / citation；仓库现状回写 |
+| 0.9 | 2026-11-30 | AI 说明：WebReferenceDto、方案 A 触发、§8.4.1；shell.openExternal 本切片实现 |
+| 1.0 | 2026-11-30 | 费曼/西蒙：LearningAskInput 开放 mode/skillAction；SkillSessionSummaryDto；§8.4.0/8.4.2；边界改 §8.5 |
+| 1.1 | 2026-11-30 | 阶段 3 第一刀：`self_explain`、SelfExplainFeedbackDto、needReview list/remove、§8.4.3/8.4.4/8.6；MessageDto.selfExplainFeedback |
+| 1.2 | 2026-11-30 | 阶段 3 第二刀：§8.7 `practice:*` 同步生成契约；PracticeSet/Question/Attempt DTO；边界改 FR-QUIZ |
+| 1.3 | 2026-12-02 | 阶段 3 第三刀：允许 review；§8.4.0/8.4.5；needReview:startReview；LearningAskInput 增 kp/scope 字段 |

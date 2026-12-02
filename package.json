@@ -23,7 +23,12 @@
     "fixtures:gen": "node scripts/generate-fixtures.mjs",
     "gate:stage1": "pnpm run build && electron . --stage1-gate",
     "check:settings": "pnpm run build && electron . --settings-check",
-    "check:learning": "pnpm run build && electron . --learning-check"
+    "check:learning": "pnpm run build && electron . --learning-check",
+    "check:stage2": "pnpm run build && electron . --stage2-gate",
+    "check:self-explain": "pnpm run build && electron . --self-explain-check",
+    "check:quiz": "pnpm run build && electron . --quiz-check",
+    "check:review": "pnpm run build && electron . --review-check",
+    "check:stage3": "pnpm run build && electron . --stage3-gate"
   },
   "dependencies": {
     "@electron-toolkit/preload": "^3.0.2",

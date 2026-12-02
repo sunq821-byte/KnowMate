@@ -9,11 +9,11 @@
 | 对应选型 | SQLite + FTS5，[TECH_STACK.md](./TECH_STACK.md) |
 | 文档状态 | 已确认（P0 可执行约定 + 阶段 1 最小 Schema；2026-11-18 废弃工作区） |
 | 编写日期 | 2026-11-16 |
-| 最近更新 | 2026-11-30（阶段 2 前置：§9.1 messages / citations 可执行 DDL；`user_version` 建议 3） |
+| 最近更新 | 2026-11-30（阶段 3 第二刀：§9.2 练习表可执行 DDL；目标 `user_version=7`） |
 
 PRD 定义产品对象；本文定义物理约定。字段可微调，但不得破坏：召回不超出对话声明的范围、未发布不可检索、删除一致性、reparse 旧索引保留至新发布成功。
 
-**仓库现状：** 运行时 DB 为 `{userData}/knowmate.sqlite`。切片 5：`user_version=2` 含 `chunks_fts`；发布/删除双写；启动回填 published+active。**messages / citations 已建**（`user_version=3`，见 §9.1 / `v3Schema.ts`）。**不提供** 从 `workspaces` 迁到全局知识库的脚本。
+**仓库现状：** 运行时 DB 为 `{userData}/knowmate.sqlite`。切片 5：`user_version=2` 含 `chunks_fts`；发布/删除双写；启动回填 published+active。**messages / citations**（`user_version=3`）；**`web_references`**（`user_version=4`）；**技能表**（`user_version=5`）；**`need_review`（`user_version=6`）**。阶段 3 第二刀目标：**练习表（`user_version=7`）**。**不提供** 从 `workspaces` 迁到全局知识库的脚本。
 
 **已废弃：** `workspaces` 表、任何 `workspace_id`、`last_workspace_id`，以及 PDF 路径中的 workspace 段。工作区不再作为资料容器。PDF 进入全局知识库；对话独立保存，并用 scope 决定召回范围。
 
@@ -272,7 +272,7 @@ CREATE TABLE app_settings (
 | `documents` | 每本教材一行，`chapter_id = ''` |
 | `chapters` | 每个章节一行，`chapter_id` 为该章 id，且该章属于同行的 `document_id` |
 
-`user_version`：v1=§8 业务表；**v2=`chunks_fts`**；**v3=`messages`+`citations`（当前运行时目标）**。破坏性变更走迁移脚本目录：
+`user_version`：v1=§8 业务表；**v2=`chunks_fts`**；**v3=`messages`+`citations`**；**v4=`web_references`**；**v5=`skill_sessions`**；**v6=`need_review`**；**v7=`practice_*`（阶段 3 第二刀）**。破坏性变更走迁移脚本目录：
 
 | 路径 | 用途 |
 |------|------|
@@ -280,7 +280,11 @@ CREATE TABLE app_settings (
 | `src/main/db/migrations/v1Schema.ts` | 运行时 v1 SQL |
 | `src/main/db/migrations/v2Schema.ts` | `chunks_fts` |
 | `src/main/db/migrations/v3Schema.ts` | messages + citations |
-| `src/main/db/migrate.ts` | `PRAGMA user_version`；当前目标版本 **3**；迁移后回填 FTS |
+| `src/main/db/migrations/v4Schema.ts` | web_references |
+| `src/main/db/migrations/v5Schema.ts` | skill_sessions / items |
+| `src/main/db/migrations/v6Schema.ts` | need_review（阶段 3 第一刀） |
+| `src/main/db/migrations/v7Schema.ts` | practice_sets / questions / attempts（阶段 3 第二刀） |
+| `src/main/db/migrate.ts` | `PRAGMA user_version`；当前目标版本 **7**；迁移后回填 FTS |
 
 ### 8.1 `app_settings` 键
 
@@ -332,7 +336,7 @@ CREATE TABLE messages (
     CHECK (retrieval_expanded IN (0, 1)),
   -- 费曼/西蒙会话；直接解答为 NULL。技能表未建前不加 FK
   skill_session_id TEXT,
-  -- 阶段 3 自述反馈 JSON；直接解答切片不写
+  -- 阶段 3 自述反馈 JSON（见 §9.4.1）；仅成功对照反馈写入；检索空/失败不写
   self_explain_feedback TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -369,53 +373,279 @@ CREATE INDEX idx_citations_message ON citations(message_id, sort_order);
 | 落库时机 | `ask` 立即插入 `user` 行；`assistant` **仅在流式终态**插入（见 IPC_API §8.1）。`delta` 不写库 |
 | `answered` | 必须至少 1 条 `validity='valid'` 的 citation，或按 11.4 降为 `insufficient` |
 | `insufficient` / `stopped` | citations 表无行 |
-| `general_knowledge` | **本切片不写**；留给 AI 说明切片 + `web_references` |
+| `general_knowledge` | AI 说明切片：`citations` 空；有效链接在 `web_references`；无有效 http(s) 则**不**落此类型 |
 | 删除资料 | 引用该资料的 citation → `validity='document_deleted'`（可清空 `chunk_id`）；历史消息正文保留 |
 | 启动修复 | 若存在无同 `request_id` assistant 的尾部 user 消息 → 补 `failed` + `E_REPLY_INTERRUPTED` |
 
-#### `web_references`（延后）
+#### `web_references`（`user_version=4`）
 
-直接解答**不需要**网页参考。DDL 预留如下，**不进入 `user_version=3`**；在「资料不足 + AI 说明」切片再升版本（建议 `user_version=4`）并实现 `shell.openExternal`。
+仅挂在 `result_type='general_knowledge'` 的助手消息上。不存网页正文，不存「已核验」状态（PRD）。
 
 ```sql
--- 延后：勿在 v3 迁移执行
+-- user_version: 3 → 4
 CREATE TABLE web_references (
   id TEXT PRIMARY KEY,
   message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
   url TEXT NOT NULL,
   title TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
-CREATE INDEX idx_web_references_message ON web_references(message_id);
+CREATE INDEX idx_web_references_message ON web_references(message_id, sort_order);
 ```
 
-不存网页正文，不存「已核验」状态（PRD）。
+### 9.2 练习（`user_version=7`；阶段 3 第二刀）
 
-### 9.2 practice_sets（可执行 scope）
+禁止含糊的「scope 字段」。使用显式列。**一套练习只对应单一 `document_id`**，不因对话是全库就混合多教材出题。无 `workspace_id`。独立 `mistakes` / `learning_records` 表本轮不建；错题经 `need_review`（`source_type='quiz'`）与 `practice_attempts` 表达。
 
-禁止含糊的「scope 字段」。使用显式列。练习仍要落在明确教材上，不因为对话是全库就混合出题。
+目标：`PRAGMA user_version = 7`。迁移：`src/main/db/migrations/v7Schema.ts`。
 
-| 列 | 说明 |
+```sql
+-- user_version: 6 → 7
+
+CREATE TABLE practice_sets (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
+  document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  chapter_id TEXT,
+  knowledge_point TEXT,
+  requested_count INTEGER NOT NULL CHECK (requested_count IN (3, 5, 8)),
+  actual_count INTEGER NOT NULL DEFAULT 0 CHECK (actual_count >= 0),
+  status TEXT NOT NULL CHECK (
+    status IN (
+      'generating', 'ready', 'in_progress', 'completed', 'failed', 'abandoned'
+    )
+  ),
+  -- 请求 N、实际展示 M 时的说明；M=requested 时可空
+  count_note TEXT,
+  fail_reason TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_practice_sets_conversation
+  ON practice_sets(conversation_id, updated_at DESC);
+
+CREATE INDEX idx_practice_sets_document
+  ON practice_sets(document_id, updated_at DESC);
+
+CREATE TABLE practice_questions (
+  id TEXT PRIMARY KEY,
+  set_id TEXT NOT NULL REFERENCES practice_sets(id) ON DELETE CASCADE,
+  sort_order INTEGER NOT NULL,
+  stem TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('single', 'short')),
+  -- 单选：JSON 字符串数组，长度须为 4；简答 NULL
+  options_json TEXT,
+  -- 单选正确下标 0..3；简答 NULL
+  correct_index INTEGER,
+  explanation TEXT,
+  knowledge_point TEXT,
+  chunk_id TEXT NOT NULL,
+  document_id TEXT NOT NULL,
+  page_start INTEGER,
+  page_end INTEGER,
+  file_name TEXT NOT NULL,
+  chapter_title TEXT,
+  check_status TEXT NOT NULL CHECK (check_status IN ('shown', 'discarded')),
+  discard_reason TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_practice_questions_set
+  ON practice_questions(set_id, sort_order);
+
+CREATE TABLE practice_attempts (
+  id TEXT PRIMARY KEY,
+  question_id TEXT NOT NULL REFERENCES practice_questions(id) ON DELETE CASCADE,
+  -- JSON：单选 {"selectedIndex":n}；简答 {"text":"…"}
+  answer_payload TEXT NOT NULL,
+  result TEXT NOT NULL CHECK (
+    result IN ('correct', 'wrong', 'received_feedback')
+  ),
+  -- 简答：SelfExplainFeedback 形状 JSON；单选可空或存短说明
+  feedback_json TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (question_id)
+);
+
+CREATE INDEX idx_practice_attempts_question
+  ON practice_attempts(question_id);
+```
+
+#### 9.2.1 全库 / 多教材出题：选定单一 `document_id`
+
+| 规则 | 说明 |
+|------|------|
+| 硬约束 | 一套 `practice_sets` **禁止**混多个 `document_id`；每道 `practice_questions.document_id` 必须等于所属 set 的 `document_id` |
+| 对话 scope 已是单教材 | `documents` 仅 1 本，或 `chapters` 均属同一本 → 直接用该 `document_id`；`chapter_id` 可取 scope 首章（可空） |
+| 全库或多教材 | 先按对话 scope 检索；在**本轮命中**中按 `document_id` 计频，取命中数最多者；并列取字典序最小的 `document_id`。再**过滤**命中，只保留该文档片段送模型 |
+| 无命中 | 不出题；`status='failed'`，`fail_reason` 说明资料不足；**不**进入作答页 |
+| V1.0 不强制用户先选范围 | 自动选主文档；UI 可用一句话说明「本次按《文件名》出题」 |
+
+#### 9.2.2 状态与作答约定
+
+| 约定 | 说明 |
+|------|------|
+| `generating` → `ready` / `failed` | 生成+基础检查结束后；`actual_count` = `check_status='shown'` 的题数 |
+| `ready` → `in_progress` | 首次成功提交作答 |
+| `in_progress` → `completed` | 所有 `shown` 题均有 `practice_attempts` |
+| `abandoned` | 用户主动放弃；已作答保留 |
+| 退出续作 | 从下一道无 attempt 的 `shown` 题继续（按 `sort_order`） |
+| 基础检查丢弃 | 空题干、单选正确项数 ≠ 1、无本轮 `chunk_id`、单选 options≠4 → `discarded`，**不**计入 `actual_count`、**不**展示 |
+| 请求 N / 实际 M | `count_note` 例：「请求 5 道，现有 2 道能对应到教材」；M=0 → `failed`，无空作答页 |
+| 错题 → need_review | 单选 `wrong`，或简答反馈含可定位 `missing`/`confused` → `upsertNeedReview`（`source_type='quiz'`）；语义与 §9.4.2 一致 |
+
+### 9.3 技能会话（`user_version=5`；费曼/西蒙）
+
+西蒙知识点列表、费曼步骤等 **不**散落在无结构的 message 里作为唯一真相。列表与当前点以 `skill_session_items` 为准。
+
+**阶段 2 范围：** 建表并写入 `feynman` / `simon`。  
+**阶段 3 第三刀：** 创建/续写 `skill='review'` 会话（见 AI_DESIGN §5.3）；**不**破坏性改表、**不升** `user_version`。  
+`messages.skill_session_id`：可指向会话；**不加 FK**（与 §9.1 注释一致；应用层保证引用有效；删除对话时会话行随 `conversation_id` CASCADE 删除，消息上的 id 可残留悬空但不影响展示）。
+
+#### 9.3.1 回顾会话约定（无新列）
+
+| 项 | 约定 |
 |----|------|
-| conversation_id | 可空；有则记录从哪次对话发起 |
-| document_id | 必填 |
-| chapter_id | 可空 |
-| knowledge_point | 可空 TEXT |
-| requested_count / actual_count / status / created_at | 同前 |
+| 会话 | `skill='review'`；`knowledge_point` / `document_id` / `chapter_id` 来自入口或 `need_review` 行 |
+| `current_step` | `gather` → `replay` →（可选）`optional_quiz` → `completed`；资料不可用 → `source_gone`（可直接 `status='completed'`） |
+| 最近回顾时间 | **不**给 `need_review` 加 `last_reviewed_at`。取该知识点最近一次 `skill='review' AND status='completed'` 的 `updated_at` |
+| 完成 | `status='completed'`；**不**自动软删对应 `need_review` |
+| 关联历史 | 应用层查询；可把卡壳/错题摘要写入本会话 `skill_session_items.payload_json`（可选），**禁止**伪造不存在的错题 |
 
-无 `workspace_id`。questions / attempts / mistakes / learning_records 阶段 3 再建，同样不挂工作区。
+目标：`PRAGMA user_version = 5`。迁移：`src/main/db/migrations/v5Schema.ts`。
 
-### 9.3 技能会话（与 AI_DESIGN 对齐）
+```sql
+-- user_version: 4 → 5
 
-西蒙知识点列表、费曼步骤等 **不**散落在无结构的 message 里作为唯一真相。
+CREATE TABLE skill_sessions (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  skill TEXT NOT NULL CHECK (skill IN ('feynman', 'simon', 'review')),
+  status TEXT NOT NULL CHECK (
+    status IN ('active', 'completed', 'abandoned', 'switched')
+  ),
+  audience TEXT NOT NULL CHECK (
+    audience IN ('student', 'self', 'exam', 'professional')
+  ),
+  document_id TEXT,
+  chapter_id TEXT,
+  knowledge_point TEXT,
+  -- 实现级步骤；见 AI_DESIGN §5.1 / §5.2
+  current_step TEXT NOT NULL,
+  -- 本会话是否因「未指定方法」而采用人群默认（用于 UI 一句话说明）
+  used_audience_default INTEGER NOT NULL DEFAULT 0
+    CHECK (used_audience_default IN (0, 1)),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 
-| 表 | 用途 |
-|----|------|
-| `skill_sessions` | id, conversation_id?, skill (`feynman`/`simon`/`review`), status, audience（开场时的生效人群）, document_id, chapter_id, knowledge_point, created_at, updated_at |
-| `skill_session_items` | id, session_id, sort_order, title, source_type (`material`/`ai_organized`), item_status (`pending`/`active`/`recalled`/`skipped`), payload_json |
+CREATE INDEX idx_skill_sessions_conversation
+  ON skill_sessions(conversation_id, updated_at);
 
-**阶段 1 不建。** 阶段 2 实现西蒙/费曼前必须建或提供等价 JSON 列方案（若用 JSON，须在本文改写为单一方案并更新 AI_DESIGN 指针）。  
-**当前默认设计：** 上表结构（显式表，便于回顾与测试）。无 `workspace_id`。
+CREATE TABLE skill_session_items (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES skill_sessions(id) ON DELETE CASCADE,
+  sort_order INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  source_type TEXT NOT NULL CHECK (source_type IN ('material', 'ai_organized')),
+  item_status TEXT NOT NULL CHECK (
+    item_status IN ('pending', 'active', 'recalled', 'skipped')
+  ),
+  payload_json TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX idx_skill_session_items_session
+  ON skill_session_items(session_id, sort_order);
+```
+
+| 约定 | 说明 |
+|------|------|
+| `current_step`（费曼） | `align` → `await_retell` → `feedback` → `await_simpler` → `completed`；任意步 `direct_answer` → `direct_done` |
+| `current_step`（西蒙） | `listing` → `teaching` / `await_confirm` →（下一点）→ `completed`；`direct_answer` / 「一次讲完」→ `direct_done` |
+| `skill_session_items` | **西蒙必用**（知识点列表）；费曼可用 0～N 条记卡壳（`payload_json` 含 note / citation 提示） |
+| `source_type` | `material`=目录/已发布片段；`ai_organized`=模型多出的点，UI 标「AI 整理，不是教材目录」，**不能单独当教材讲解** |
+| `used_audience_default` | 1 时助手首条须含「未指定方法故用默认」类说明（TC-MAIN-07） |
+| 切换技能 | 旧会话 `status='switched'`；插入 system/assistant 说明「从这里改用某某技能」；旧消息与卡壳 item 保留 |
+| 与 `need_review` 双写 | 费曼卡壳：**继续**写 `skill_session_items`（会话内备注，阶段 2 语义不变）；同时 upsert `need_review`（持久「需要再看」，见 §9.4）。职责分离，互不替代 |
+| 无 `workspace_id` | — |
+
+### 9.4 需要再看（`user_version=6`；阶段 3 第一刀）
+
+持久化「需要再看」列表（FR-REC-002 自述侧写入；练习错题写入留给 FR-QUIZ 切片）。**不是**掌握评级；**不**含 `next_review_at`；UI **不**展示掌握百分比。
+
+目标：`PRAGMA user_version = 6`。迁移：`src/main/db/migrations/v6Schema.ts`。
+
+```sql
+-- user_version: 5 → 6
+
+CREATE TABLE need_review (
+  id TEXT PRIMARY KEY,
+  knowledge_point TEXT NOT NULL,
+  document_id TEXT,
+  chapter_id TEXT,
+  conversation_id TEXT,
+  -- 写入来源；本轮：self_explain | feynman；后续可扩展 quiz 等
+  source_type TEXT NOT NULL CHECK (
+    source_type IN ('self_explain', 'feynman', 'quiz', 'other')
+  ),
+  note TEXT,
+  hit_count INTEGER NOT NULL DEFAULT 1 CHECK (hit_count >= 1),
+  last_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  -- 软删：remove 只写本字段；list 默认 removed_at IS NULL
+  removed_at TEXT
+);
+
+CREATE INDEX idx_need_review_active_last
+  ON need_review(last_at DESC)
+  WHERE removed_at IS NULL;
+
+CREATE INDEX idx_need_review_upsert_key
+  ON need_review(knowledge_point, document_id, chapter_id);
+```
+
+#### 9.4.1 `messages.self_explain_feedback` JSON 语义
+
+成功对照反馈时写入助手消息的 `self_explain_feedback`（TEXT JSON）。结构：
+
+```json
+{
+  "covered":  [{ "text": "…", "citation_ids": ["…"] }],
+  "missing":  [{ "text": "…", "citation_ids": ["…"] }],
+  "confused": [{ "text": "…", "citation_ids": ["…"] }],
+  "disclaimer": "这不是标准化测评，也不能说明你已经掌握",
+  "short_input": false
+}
+```
+
+| 约定 | 说明 |
+|------|------|
+| `disclaimer` | **固定文案**，不得由模型改写；UI 必须可见 |
+| `citation_ids` | 必须 ⊆ **本轮检索命中**的 chunk/citation 关联 id；未知 id **丢弃**；某条分类因此空了就空着，**禁止**为凑齐三类而伪造条目或引用 |
+| 检索空 | 助手 `result_type='insufficient'`；**不写**本 JSON（不评价对错） |
+| 有有效对照 | 助手 `result_type='answered'` + 本 JSON + 合并后的合法 `citations` |
+| `short_input` | 用户自述 `trim` 后长度 **少于 20 字**（阈值常量，**待验证**）时为 `true`；仍给反馈，并在正文/结构中声明依据不足 |
+| 模型失败 | 保留 user 原文；助手 `failed`；**不写**本 JSON |
+
+#### 9.4.2 upsert 键与写入规则
+
+**`knowledge_point` 解析优先级**（独立 `self_explain` 与费曼共用；避免空 key）：
+
+1. 会话/顶栏已有知识点（`skill_sessions.knowledge_point` 非空）  
+2. 当前对话 scope 的章节标题（`chapters` scope 取章名；多章时取与检索命中相关的首个章名）  
+3. 截断后的用户自述前 **N=40** 字（常量，待验证）  
+
+三者皆空时用占位 `"（未命名知识点）"`，仍写入，保证可去重。
+
+**Upsert 匹配键：** `(knowledge_point, document_id, chapter_id)`，其中 `document_id`/`chapter_id` 取对话 scope 或检索命中快照（可空；空与空视为同一键分量）。命中且 `removed_at IS NULL` → `hit_count++`、`last_at`/`note`/`source_type`/`conversation_id` 更新；若曾软删 → 清除 `removed_at` 并按新命中重置展示字段（`hit_count` 可累加或从 1，实现选累加）。
+
+**写入时机：** 反馈 JSON 中存在至少一条可定位的 `missing`/`confused`（校验后 `text` 非空），或费曼卡壳补记时。仅 `covered`、或检索空、或失败 → **不**写 `need_review`。
+
+**双写：** 费曼路径在写入 `need_review` 的同时，可继续向当前 `skill_session_items` 追加卡壳备注（阶段 2 语义不变）。`need_review` 为列表真相源；items 不替代 list/remove。
 
 ---
 
@@ -423,8 +653,9 @@ CREATE INDEX idx_web_references_message ON web_references(message_id);
 
 | 操作 | 行为 |
 |------|------|
-| 移除资料 | 事务内删 FTS、文档行（CASCADE 章节、chunks、解析任务、`conversation_scopes`）+ 删 `{userData}/files/{document_id}/`。对话若已存在则 `citations.validity → document_deleted`（阶段 2+，`user_version≥3`）。scope 被删空时保持原 `scope_kind`，不改成全库 |
-| 删除对话 | CASCADE 删 `conversation_scopes`；`user_version≥3` 时 CASCADE 删 `messages`（进而 `citations` / 将来的 `web_references`）。若 id 等于 `last_conversation_id`，将该设置置空。不删除知识库 PDF |
+| 移除资料 | 事务内删 FTS、文档行（CASCADE 章节、chunks、解析任务、`conversation_scopes`、**`practice_sets`**）+ 删 `{userData}/files/{document_id}/`。对话若已存在则 `citations.validity → document_deleted`（阶段 2+，`user_version≥3`）。scope 被删空时保持原 `scope_kind`，不改成全库 |
+| 删除对话 | CASCADE 删 `conversation_scopes`；`user_version≥3` 时 CASCADE 删 `messages`（进而 `citations` / `web_references`）与 `skill_sessions`。`practice_sets.conversation_id` **ON DELETE SET NULL**（练习记录可留，与文档仍关联）。`need_review.conversation_id` **无 FK**，对话删除后可保留条目；不级联清空。若 id 等于 `last_conversation_id`，将该设置置空。不删除知识库 PDF |
+| 需要再看 remove | 只写 `removed_at`；不删行、不改写历史 messages / 练习作答 |
 | wipe all | 删 DB 文件或清空全表 + `files/` + 密钥 |
 | FTS 残留 | 删除 chunks 后必须同步删 `chunks_fts`（应用层；因无触发器） |
 
@@ -466,3 +697,8 @@ CREATE INDEX idx_web_references_message ON web_references(message_id);
 | 0.7 | 2026-11-30 | 阶段 2 切片 1：§8.1 模型设置键启用，新增 `model_settings_updated_at`；`key_ciphertext` 明确为 base64 文本。key/value 追加，不改表结构，`user_version` 不变 |
 | 0.8 | 2026-11-30 | 阶段 2 前置：§9.1 给出 messages/citations 可执行 DDL；建议实现切片 `user_version=3`；`web_references` 延后。尚未改 `migrate.ts` |
 | 0.9 | 2026-11-30 | 直接解答：`v3Schema` 挂入 migrate；运行时目标 `user_version=3` |
+| 1.0 | 2026-11-30 | AI 说明：`web_references` + `sort_order`；目标 `user_version=4` |
+| 1.1 | 2026-11-30 | 费曼/西蒙：§9.3 可执行 DDL；目标 `user_version=5`；`messages.skill_session_id` 仍无 FK |
+| 1.2 | 2026-11-30 | 阶段 3 第一刀：§9.4 `need_review`（v6）；`self_explain_feedback` JSON/写入/upsert 键；与 skill items 双写 |
+| 1.3 | 2026-11-30 | 阶段 3 第二刀：§9.2 练习三表可执行 DDL（v7）；全库选主文档规则；错题写 need_review quiz |
+| 1.4 | 2026-12-02 | 阶段 3 第三刀：§9.3.1 回顾会话约定；不升 version；最近回顾时间用 review session.updated_at |

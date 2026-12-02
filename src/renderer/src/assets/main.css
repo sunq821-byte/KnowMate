@@ -484,8 +484,19 @@
   cursor: pointer;
 }
 
-.skill-btn:hover {
+.skill-btn:hover:not(:disabled) {
   background: var(--km-sidebar);
+}
+
+.skill-btn.is-active {
+  border-color: var(--km-accent);
+  color: var(--km-accent);
+  background: var(--km-accent-soft);
+}
+
+.skill-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .chat-messages {
@@ -573,6 +584,22 @@
   padding-top: 2px;
   font-size: 14px;
   line-height: 1.65;
+}
+
+.ai-explain-block {
+  border-left: 3px solid var(--km-border-strong, #94a3b8);
+  padding-left: 12px;
+  margin: 2px 0 4px;
+}
+
+.ai-explain-title {
+  display: block;
+  font-size: 13px;
+  color: var(--km-text-muted);
+}
+
+.ai-explain-link {
+  margin-top: 6px;
 }
 
 .chat-composer-wrap {

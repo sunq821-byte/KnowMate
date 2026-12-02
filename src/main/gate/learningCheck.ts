@@ -9,10 +9,14 @@ import { join } from 'path'
 import { openDatabase, closeDatabase, getDb } from '../db/connection'
 import { upsertChunkFts } from '../db/ftsSync'
 import { newId, nowIso } from '../db/ids'
+import { WEB_REFERENCE_LABEL } from '../../shared/ipc'
 import { askDirect, cancelLearning } from '../services/learningOrchestrator'
 import { listMessages, repairOrphanUserMessages } from '../services/messageService'
-import { createConversation } from '../services/conversationService'
+import { createConversation, setConversationAudience } from '../services/conversationService'
 import { saveSettings, deleteModelKey } from '../services/settingsService'
+import { assertAllowedExternalUrl } from '../services/shellService'
+import { getActiveSession, listItems } from '../services/skillSessionService'
+import { resolveLearningIntent } from '../ai/resolveLearningIntent'
 
 const TEST_KEY = 'sk-TEST-LEARN-CHECK-0000'
 const CHUNK_ID = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
@@ -362,6 +366,317 @@ export async function runLearningCheck(userData: string): Promise<boolean> {
         `count=${msgs.length}`
       ]
     })
+
+    // ---- user_version≥5 / skill_sessions（阶段 3 起可为 6+）----
+    await check('DB-v5-skill_sessions', async () => {
+      const ver = getDb().pragma('user_version', { simple: true }) as number
+      const web = getDb()
+        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='web_references'`)
+        .get() as { name: string } | undefined
+      const skill = getDb()
+        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='skill_sessions'`)
+        .get() as { name: string } | undefined
+      const items = getDb()
+        .prepare(`SELECT name FROM sqlite_master WHERE type='table' AND name='skill_session_items'`)
+        .get() as { name: string } | undefined
+      return [
+        ver >= 5 && Boolean(web) && Boolean(skill) && Boolean(items),
+        `user_version=${ver} web=${web?.name} skill=${skill?.name} items=${items?.name}`
+      ]
+    })
+
+    // ---- 意图解析 ----
+    await check('INTENT-resolve', async () => {
+      const a = resolveLearningIntent({
+        content: '学习这一节',
+        audience: 'professional'
+      })
+      const b = resolveLearningIntent({
+        content: '用费曼学习法直接告诉我',
+        audience: 'professional'
+      })
+      const reviewOk = resolveLearningIntent({
+        learningMode: 'review',
+        content: '回顾',
+        audience: 'self'
+      })
+      const reviewFromContent = resolveLearningIntent({
+        content: '复习牛顿第二定律',
+        audience: 'self'
+      })
+      const reviewAccepted =
+        reviewOk.mode === 'review' && reviewFromContent.mode === 'review'
+      return [
+        a.mode === 'simon' &&
+          a.usedAudienceDefault &&
+          a.action === 'continue' &&
+          b.mode === 'feynman' &&
+          b.action === 'direct_answer' &&
+          !b.usedAudienceDefault &&
+          reviewAccepted,
+        `a=${a.mode}/${a.action}/def=${a.usedAudienceDefault} b=${b.mode}/${b.action} review=${reviewAccepted}`
+      ]
+    })
+
+    // ---- FR-IDX-003：insufficient 后未要求一般知识 → 不走 AI 说明 ----
+    await check('FR-IDX-003-no-auto-gk', async () => {
+      await saveSettings({
+        endpoint: `${base}/learn-ok`,
+        modelName: 'learn-model',
+        apiKey: TEST_KEY,
+        dataDisclosureAccepted: true
+      })
+      // 避免与种子「第二定律」等词撞上 CJK bigram（如「第二」）
+      const acceptedEmpty = askDirect({
+        conversationId,
+        content: '完全无关的紫麒麟量子舞蹈甲乙丙丁',
+        learningMode: 'direct'
+      })
+      const insuf = await waitAssistant(conversationId, acceptedEmpty.requestId)
+      if (insuf?.resultType !== 'insufficient') {
+        return [false, `expected insufficient got ${insuf?.resultType}`]
+      }
+      const acceptedNormal = askDirect({
+        conversationId,
+        content: '学习牛顿第二定律',
+        learningMode: 'direct'
+      })
+      const a = await waitAssistant(conversationId, acceptedNormal.requestId)
+      return [
+        a?.resultType === 'answered' && (a.webReferences?.length ?? 0) === 0,
+        `result=${a?.resultType} webRefs=${a?.webReferences?.length ?? 0}`
+      ]
+    })
+
+    // ---- TC-CITE-07：明确要求一般知识 + 有效链接 ----
+    await check('TC-CITE-07-gk-ok', async () => {
+      const acceptedEmpty = askDirect({
+        conversationId,
+        content: '完全无关的外星文明紫麒麟量子舞蹈甲乙丙丁戊',
+        learningMode: 'direct'
+      })
+      const insuf = await waitAssistant(conversationId, acceptedEmpty.requestId)
+      if (insuf?.resultType !== 'insufficient') {
+        return [false, `precondition insufficient failed: ${insuf?.resultType}`]
+      }
+      await saveSettings({
+        endpoint: `${base}/learn-gk-ok`,
+        modelName: 'learn-model',
+        apiKey: TEST_KEY,
+        dataDisclosureAccepted: true
+      })
+      const accepted = askDirect({
+        conversationId,
+        content: '用一般知识说说',
+        learningMode: 'direct'
+      })
+      const a = await waitAssistant(conversationId, accepted.requestId)
+      const noVerifiedClaim = !`${a?.content ?? ''}`.includes('已核验的网络内容')
+      const labelsOk = (a?.webReferences ?? []).every((w) => w.label === WEB_REFERENCE_LABEL)
+      const ok =
+        a?.resultType === 'general_knowledge' &&
+        (a.citations?.length ?? 0) === 0 &&
+        (a.webReferences?.length ?? 0) >= 1 &&
+        a.webReferences.every((w) => /^https?:\/\//i.test(w.url)) &&
+        labelsOk &&
+        noVerifiedClaim
+      return [
+        Boolean(ok),
+        `result=${a?.resultType} cites=${a?.citations?.length} web=${a?.webReferences?.length} labelOk=${labelsOk}`
+      ]
+    })
+
+    // ---- TC-CITE-07：无有效链接 → 不展示 general_knowledge ----
+    await check('TC-CITE-07-gk-nolink', async () => {
+      // 空检索不调模型；先切回 learn-ok 以免干扰后续
+      await saveSettings({
+        endpoint: `${base}/learn-ok`,
+        modelName: 'learn-model',
+        apiKey: TEST_KEY,
+        dataDisclosureAccepted: true
+      })
+      const acceptedEmpty = askDirect({
+        conversationId,
+        content: '完全无关的紫麒麟量子舞蹈己庚辛壬癸',
+        learningMode: 'direct'
+      })
+      const insuf = await waitAssistant(conversationId, acceptedEmpty.requestId)
+      if (insuf?.resultType !== 'insufficient') {
+        return [false, `precondition insufficient failed: ${insuf?.resultType}`]
+      }
+      await saveSettings({
+        endpoint: `${base}/learn-gk-nolink`,
+        modelName: 'learn-model',
+        apiKey: TEST_KEY,
+        dataDisclosureAccepted: true
+      })
+      const accepted = askDirect({
+        conversationId,
+        content: '结合网络用一般知识补充一下',
+        learningMode: 'direct'
+      })
+      const a = await waitAssistant(conversationId, accepted.requestId)
+      const ok =
+        a?.resultType === 'failed' &&
+        (a.webReferences?.length ?? 0) === 0 &&
+        (a.citations?.length ?? 0) === 0 &&
+        (a.content ?? '').includes('不展示一般知识')
+      return [
+        Boolean(ok),
+        `result=${a?.resultType} web=${a?.webReferences?.length} content=${(a?.content ?? '').slice(0, 40)}`
+      ]
+    })
+
+    // ---- openExternal：仅 http(s) ----
+    await check('SHELL-openExternal-reject', async () => {
+      const bad = ['file:///tmp/x', 'javascript:alert(1)', 'data:text/html,hi', '', 'not-a-url']
+      const rejects = bad.every((u) => {
+        try {
+          assertAllowedExternalUrl(u)
+          return false
+        } catch (err) {
+          return (err as { code?: string }).code === 'E_VALIDATION'
+        }
+      })
+      let httpsOk = false
+      try {
+        httpsOk = assertAllowedExternalUrl('https://example.com/path').startsWith('https://')
+      } catch {
+        /* keep false */
+      }
+      return [rejects && httpsOk, `rejects=${rejects} httpsOk=${httpsOk}`]
+    })
+
+    await saveSettings({
+      endpoint: `${base}/learn-ok`,
+      modelName: 'learn-model',
+      apiKey: TEST_KEY,
+      dataDisclosureAccepted: true
+    })
+
+    // ---- 费曼主路径：对齐 + 请复述 ----
+    await check('FR-SKILL-003-feynman-align', async () => {
+      const conv = createConversation({ scope: { kind: 'library' } })
+      const accepted = askDirect({
+        conversationId: conv.id,
+        content: '用费曼学习法学习牛顿第二定律',
+        learningMode: 'feynman'
+      })
+      const a = await waitAssistant(conv.id, accepted.requestId)
+      const session = getActiveSession(conv.id)
+      const invites = /用自己的话|复述/.test(a?.content ?? '')
+      const ok =
+        a?.resultType === 'answered' &&
+        a.learningMode === 'feynman' &&
+        (a.citations?.length ?? 0) >= 1 &&
+        invites &&
+        session?.skill === 'feynman' &&
+        session.current_step === 'await_retell'
+      return [
+        Boolean(ok),
+        `result=${a?.resultType} step=${session?.current_step} cites=${a?.citations?.length} invite=${invites}`
+      ]
+    })
+
+    // ---- TC-MAIN-03：费曼中直接看答案 → 完整讲解；再追问仍有出处 ----
+    await check('TC-MAIN-03-feynman-direct', async () => {
+      const conv = createConversation({ scope: { kind: 'library' } })
+      const first = askDirect({
+        conversationId: conv.id,
+        content: '用费曼学习法学习牛顿第二定律',
+        learningMode: 'feynman'
+      })
+      const align = await waitAssistant(conv.id, first.requestId)
+      if (align?.resultType !== 'answered') {
+        return [false, `align failed: ${align?.resultType}`]
+      }
+      const direct = askDirect({
+        conversationId: conv.id,
+        content: '直接看答案',
+        learningMode: 'feynman',
+        skillAction: 'direct_answer'
+      })
+      const a = await waitAssistant(conv.id, direct.requestId)
+      const noRetellAsk = !/请用自己的话/.test(a?.content ?? '')
+      const session = getActiveSession(conv.id)
+      const follow = askDirect({
+        conversationId: conv.id,
+        content: '加速度和质量是什么关系？',
+        learningMode: 'direct'
+      })
+      const b = await waitAssistant(conv.id, follow.requestId)
+      const ok =
+        a?.resultType === 'answered' &&
+        (a.citations?.length ?? 0) >= 1 &&
+        noRetellAsk &&
+        session === null &&
+        b?.resultType === 'answered' &&
+        (b.citations?.length ?? 0) >= 1
+      return [
+        Boolean(ok),
+        `direct=${a?.resultType} cites=${a?.citations?.length} follow=${b?.resultType} session=${session?.id ?? 'none'}`
+      ]
+    })
+
+    // ---- 西蒙主路径：知识点列表 + 单点 ----
+    await check('FR-SKILL-004-simon-list', async () => {
+      const conv = createConversation({ scope: { kind: 'library' } })
+      const accepted = askDirect({
+        conversationId: conv.id,
+        content: '用西蒙学习法学习这一节',
+        learningMode: 'simon'
+      })
+      const a = await waitAssistant(conv.id, accepted.requestId, 30_000)
+      const session = getActiveSession(conv.id)
+      const items = session ? listItems(session.id) : []
+      const hasAi = items.some((i) => i.sourceType === 'ai_organized')
+      const aiLabeled = /AI 整理/.test(a?.content ?? '')
+      const ok =
+        a?.resultType === 'answered' &&
+        a.learningMode === 'simon' &&
+        (a.citations?.length ?? 0) >= 1 &&
+        items.length >= 2 &&
+        items.some((i) => i.itemStatus === 'active') &&
+        (!hasAi || aiLabeled) &&
+        !/六个月/.test(a?.content ?? '')
+      return [
+        Boolean(ok),
+        `result=${a?.resultType} items=${items.length} active=${items.find((i) => i.itemStatus === 'active')?.title}`
+      ]
+    })
+
+    // ---- TC-MAIN-07：在职默认西蒙说明；再说费曼+直接告诉我 → 不拆点 ----
+    await check('TC-MAIN-07-audience-override', async () => {
+      const conv = createConversation({ scope: { kind: 'library' } })
+      setConversationAudience({ conversationId: conv.id, audience: 'professional' })
+      const first = askDirect({
+        conversationId: conv.id,
+        content: '学习这一节'
+      })
+      const a = await waitAssistant(conv.id, first.requestId, 30_000)
+      const defaultNote = /未指定学习方法|人群默认/.test(a?.content ?? '')
+      const simonOk = a?.learningMode === 'simon' && a.resultType === 'answered' && defaultNote
+
+      const second = askDirect({
+        conversationId: conv.id,
+        content: '用费曼学习法直接告诉我'
+      })
+      const b = await waitAssistant(conv.id, second.requestId)
+      const noPointList =
+        !/points/.test(b?.content ?? '') &&
+        !/本次知识点：/.test(b?.content ?? '') &&
+        !/先从第/.test(b?.content ?? '')
+      const ok =
+        simonOk &&
+        b?.resultType === 'answered' &&
+        b.learningMode === 'feynman' &&
+        (b.citations?.length ?? 0) >= 1 &&
+        noPointList
+      return [
+        Boolean(ok),
+        `aMode=${a?.learningMode} note=${defaultNote} bMode=${b?.learningMode} cites=${b?.citations?.length} noList=${noPointList}`
+      ]
+    })
   } catch (err) {
     push('CHECK', false, err instanceof Error ? err.message : String(err))
   } finally {
@@ -371,6 +686,6 @@ export async function runLearningCheck(userData: string): Promise<boolean> {
 
   console.table(rows)
   const allPass = rows.length > 0 && rows.every((r) => r.result === 'PASS')
-  console.log('直接解答自检结论:', allPass ? 'ALL PASS' : 'NOT PASS')
+  console.log('学习自检结论（费曼/西蒙）:', allPass ? 'ALL PASS' : 'NOT PASS')
   return allPass
 }
